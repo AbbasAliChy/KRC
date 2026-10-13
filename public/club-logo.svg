@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="100%" height="100%">
+  <defs>
+    <!-- Circular text path -->
+    <path id="textCircleTop" d="M 30,100 A 70,70 0 0,1 170,100" fill="none" />
+    <path id="textCircleBottom" d="M 170,100 A 70,70 0 0,1 30,100" fill="none" />
+    <radialGradient id="sunGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FEF08A" />
+      <stop offset="70%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#D97706" />
+    </radialGradient>
+    <linearGradient id="shieldGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1E3A8A" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#DC2626" />
+      <stop offset="100%" stop-color="#991B1B" />
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Red Ring with Gold Borders -->
+  <circle cx="100" cy="100" r="96" fill="#DC2626" stroke="#F59E0B" stroke-width="3.5" />
+  <circle cx="100" cy="100" r="76" fill="#FFFFFF" stroke="#F59E0B" stroke-width="2.5" />
+
+  <!-- Circular Bangla & English Text in Ring -->
+  <text font-family="'Hind Siliguri', sans-serif" font-size="14.5" font-weight="bold" fill="#FFFFFF" letter-spacing="1">
+    <textPath href="#textCircleTop" startOffset="50%" text-anchor="middle">কাঞ্চনা রেনেসাঁ ক্লাব</textPath>
+  </text>
+  <text font-family="'Hind Siliguri', sans-serif" font-size="10.5" font-weight="600" fill="#FEF08A" letter-spacing="1.5">
+    <textPath href="#textCircleBottom" startOffset="50%" text-anchor="middle">স্থাপিত: ২০২৩ • আলোকিত সমাজ</textPath>
+  </text>
+
+  <!-- Inner Center Medallion -->
+  <circle cx="100" cy="100" r="68" fill="#F8FAFC" />
+
+  <!-- Green Rice Sheaves / Laurel Wreath -->
+  <g stroke="#15803D" stroke-width="2.2" fill="none" stroke-linecap="round">
+    <path d="M 52,118 C 45,95 55,65 72,50" />
+    <path d="M 148,118 C 155,95 145,65 128,50" />
+    <!-- Leaf nodes -->
+    <ellipse cx="49" cy="102" rx="4.5" ry="2.5" transform="rotate(-30 49 102)" fill="#16A34A" />
+    <ellipse cx="49" cy="85" rx="4.5" ry="2.5" transform="rotate(-15 49 85)" fill="#16A34A" />
+    <ellipse cx="55" cy="69" rx="4.5" ry="2.5" transform="rotate(10 55 69)" fill="#16A34A" />
+    <ellipse cx="65" cy="56" rx="4.5" ry="2.5" transform="rotate(35 65 56)" fill="#16A34A" />
+
+    <ellipse cx="151" cy="102" rx="4.5" ry="2.5" transform="rotate(30 151 102)" fill="#16A34A" />
+    <ellipse cx="151" cy="85" rx="4.5" ry="2.5" transform="rotate(15 151 85)" fill="#16A34A" />
+    <ellipse cx="145" cy="69" rx="4.5" ry="2.5" transform="rotate(-10 145 69)" fill="#16A34A" />
+    <ellipse cx="135" cy="56" rx="4.5" ry="2.5" transform="rotate(-35 135 56)" fill="#16A34A" />
+  </g>
+
+  <!-- Rising Sun of Enlightenment -->
+  <circle cx="100" cy="88" r="24" fill="url(#sunGlow)" />
+  <g stroke="#F59E0B" stroke-width="2" stroke-linecap="round">
+    <line x1="100" y1="58" x2="100" y2="52" />
+    <line x1="118" y1="64" x2="123" y2="59" />
+    <line x1="82" y1="64" x2="77" y2="59" />
+    <line x1="128" y1="78" x2="134" y2="76" />
+    <line x1="72" y1="78" x2="66" y2="76" />
+  </g>
+
+  <!-- River / Green field waves at bottom -->
+  <path d="M 52,118 Q 75,108 100,118 T 148,118 L 145,134 Q 100,146 55,134 Z" fill="#15803D" opacity="0.9" />
+  <path d="M 60,126 Q 80,120 100,126 T 140,126 L 138,136 Q 100,144 62,136 Z" fill="#0284C7" opacity="0.85" />
+
+  <!-- Flaming Torch (Mashal / Renaissance Beacon) -->
+  <!-- Torch Handle -->
+  <polygon points="97,135 103,135 102,106 98,106" fill="#78350F" />
+  <path d="M 94,106 L 106,106 L 103,98 L 97,98 Z" fill="#B45309" stroke="#78350F" stroke-width="1" />
+  <!-- Flame -->
+  <path d="M 100,75 C 93,84 92,93 98,98 C 100,92 104,89 104,86 C 107,89 107,94 103,98 C 108,93 107,83 100,75 Z" fill="#EF4444" />
+  <path d="M 100,81 C 96,87 96,93 99,96 C 101,92 103,91 103,89 C 105,91 104,94 102,96 C 105,93 104,86 100,81 Z" fill="#FBBF24" />
+
+  <!-- Open Book of Knowledge -->
+  <path d="M 78,114 C 88,110 98,114 100,116 C 102,114 112,110 122,114 L 122,126 C 112,122 102,126 100,128 C 98,126 88,122 78,126 Z" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.5" />
+  <!-- Book spine line -->
+  <line x1="100" y1="116" x2="100" y2="128" stroke="#1E293B" stroke-width="1.5" />
+  <!-- Book pages lines -->
+  <line x1="83" y1="117" x2="96" y2="117" stroke="#94A3B8" stroke-width="1" />
+  <line x1="83" y1="121" x2="96" y2="121" stroke="#94A3B8" stroke-width="1" />
+  <line x1="104" y1="117" x2="117" y2="117" stroke="#94A3B8" stroke-width="1" />
+  <line x1="104" y1="121" x2="117" y2="121" stroke="#94A3B8" stroke-width="1" />
+
+  <!-- Ribbon Banner at base -->
+  <path d="M 68,142 L 80,136 L 100,140 L 120,136 L 132,142 L 126,149 L 100,146 L 74,149 Z" fill="#B91C1C" stroke="#F59E0B" stroke-width="1" />
+  <text x="100" y="145" font-family="'Hind Siliguri', sans-serif" font-size="6.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle">ঐক্য • উন্নয়ন • সেবা</text>
+</svg>

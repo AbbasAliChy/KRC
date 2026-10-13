@@ -1,0 +1,7 @@
+{
+  "name": "Kanchana Renaissance Club - কাঞ্চনা রেনেসাঁ ক্লাব",
+  "description": "কাঞ্চনা রেনেসাঁ ক্লাবের অফিসিয়াল প্রগ্রেসিভ ওয়েব প্ল্যাটফর্ম — সদস্য ব্যবস্থাপনা, নোটিশ, ইভেন্ট, কমিটি ও সামাজিক কার্যক্রম।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+
