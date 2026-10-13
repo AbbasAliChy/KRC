@@ -52,28 +52,34 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
     // Step 2: Verification transition
     setStep(2);
 
-    setTimeout(() => {
-      // Create pending member in dataService
-      const newMember = register({
-        fullName: formData.fullName,
-        fullNameEn: formData.fullNameEn || formData.fullName,
-        mobile: formData.mobile,
-        email: formData.email,
-        address: formData.address,
-        addressEn: formData.addressEn,
-        dateOfBirth: formData.dateOfBirth,
-        avatarUrl: formData.avatarUrl,
-      });
+    setTimeout(async () => {
+      try {
+        // Create pending member in dataService / auth
+        const newMember = await register({
+          fullName: formData.fullName,
+          fullNameEn: formData.fullNameEn || formData.fullName,
+          mobile: formData.mobile,
+          email: formData.email,
+          address: formData.address,
+          addressEn: formData.addressEn,
+          dateOfBirth: formData.dateOfBirth,
+          avatarUrl: formData.avatarUrl,
+          password: formData.password,
+        });
 
-      setRegisteredMember({
-        name: newMember.fullName,
-        memberId: newMember.memberId,
-        avatarUrl: newMember.avatarUrl,
-      });
+        setRegisteredMember({
+          name: newMember.fullName,
+          memberId: newMember.memberId,
+          avatarUrl: newMember.avatarUrl,
+        });
 
-      // Step 3: Pending approval state
-      setStep(3);
-    }, 1800);
+        // Step 3: Pending approval state
+        setStep(3);
+      } catch (err: unknown) {
+        setStep(1);
+        setError(err instanceof Error ? err.message : 'Registration failed');
+      }
+    }, 1200);
   };
 
   return (

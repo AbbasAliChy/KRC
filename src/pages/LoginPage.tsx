@@ -12,17 +12,18 @@ interface LoginPageProps {
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegister }) => {
   const { language } = useLanguage();
-  const { login, loginAsDemoUser } = useAuth();
+  const { login, loginAsDemoUser, isDemoMode } = useAuth();
   const isBn = language === 'bn';
 
-  const [identifier, setIdentifier] = useState('CRK-001');
-  const [password, setPassword] = useState('password123');
+  const [identifier, setIdentifier] = useState(isDemoMode ? 'CRK-001' : '');
+  const [password, setPassword] = useState(isDemoMode ? 'password123' : '');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
   const [showForgotModal, setShowForgotModal] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
 
@@ -31,15 +32,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegis
       return;
     }
 
-    const res = login(identifier, password);
-    if (res.success) {
-      onSuccess();
-    } else {
-      setErrorMessage(res.error || (isBn ? 'লগইন ব্যর্থ হয়েছে।' : 'Login failed.'));
+    setIsLoading(true);
+    try {
+      const res = await login(identifier, password);
+      if (res.success) {
+        onSuccess();
+      } else {
+        setErrorMessage(res.error || (isBn ? 'লগইন ব্যর্থ হয়েছে।' : 'Login failed.'));
+      }
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Login failed');
+    } finally {
+      setIsLoading(false);
     }
   };
 
   const handleDemoQuickLogin = (role: UserRole) => {
+    if (!isDemoMode) return;
     loginAsDemoUser(role);
     onSuccess();
   };
@@ -140,47 +149,61 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegis
 
           <button
             type="submit"
-            className="w-full py-3 rounded-xl bg-blue-800 hover:bg-blue-900 text-white font-bold text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+            disabled={isLoading}
+            className="w-full py-3 rounded-xl bg-blue-800 hover:bg-blue-900 disabled:opacity-60 text-white font-bold text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
           >
             <LogIn className="w-4 h-4" />
-            <span>{isBn ? 'লগইন করুন' : 'Sign In'}</span>
+            <span>{isLoading ? (isBn ? 'যাচাই করা হচ্ছে...' : 'Verifying...') : (isBn ? 'লগইন করুন' : 'Sign In')}</span>
           </button>
         </form>
 
-        {/* 1-Click Demo Login Panel (Crucial for evaluation without typing) */}
-        <div className="pt-2 border-t border-slate-100">
-          <div className="flex items-center gap-1.5 justify-center text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
-            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-            <span>{isBn ? 'এক ক্লিকে ডেমো লগইন:' : '1-Click Demo Logins:'}</span>
-          </div>
+        {/* 1-Click Demo Login Panel (Restricted strictly to Demo Mode) */}
+        {isDemoMode ? (
+          <div className="pt-2 border-t border-slate-100">
+            <div className="flex items-center gap-1.5 justify-center text-[11px] font-bold text-amber-700 uppercase tracking-wider mb-2">
+              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+              <span>{isBn ? 'ডেমো মোড লগইন (Sandbox):' : 'Demo Mode Quick Logins:'}</span>
+            </div>
 
-          <div className="grid grid-cols-2 gap-2 text-[11px]">
-            <button
-              onClick={() => handleDemoQuickLogin('super_admin')}
-              className="p-2 rounded-lg border border-purple-200 bg-purple-50 text-purple-900 font-semibold hover:bg-purple-100 text-left transition"
-            >
-              👑 {isBn ? 'সভাপতি (Admin)' : 'President (Admin)'}
-            </button>
-            <button
-              onClick={() => handleDemoQuickLogin('secretary')}
-              className="p-2 rounded-lg border border-blue-200 bg-blue-50 text-blue-900 font-semibold hover:bg-blue-100 text-left transition"
-            >
-              📝 {isBn ? 'সাধারণ সম্পাদক' : 'Secretary (CRK-001)'}
-            </button>
-            <button
-              onClick={() => handleDemoQuickLogin('treasurer')}
-              className="p-2 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 font-semibold hover:bg-emerald-100 text-left transition"
-            >
-              💰 {isBn ? 'কোষাধ্যক্ষ (Finance)' : 'Treasurer (CRK-008)'}
-            </button>
-            <button
-              onClick={() => handleDemoQuickLogin('member')}
-              className="p-2 rounded-lg border border-sky-200 bg-sky-50 text-sky-900 font-semibold hover:bg-sky-100 text-left transition"
-            >
-              👤 {isBn ? 'সাধারণ সদস্য' : 'Member (CRK-002)'}
-            </button>
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <button
+                type="button"
+                onClick={() => handleDemoQuickLogin('super_admin')}
+                className="p-2 rounded-lg border border-purple-200 bg-purple-50 text-purple-900 font-semibold hover:bg-purple-100 text-left transition cursor-pointer"
+              >
+                👑 {isBn ? 'সভাপতি (Admin)' : 'President (Admin)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDemoQuickLogin('secretary')}
+                className="p-2 rounded-lg border border-blue-200 bg-blue-50 text-blue-900 font-semibold hover:bg-blue-100 text-left transition cursor-pointer"
+              >
+                📝 {isBn ? 'সাধারণ সম্পাদক' : 'Secretary (CRK-001)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDemoQuickLogin('treasurer')}
+                className="p-2 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 font-semibold hover:bg-emerald-100 text-left transition cursor-pointer"
+              >
+                💰 {isBn ? 'কোষাধ্যক্ষ (Finance)' : 'Treasurer (CRK-008)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDemoQuickLogin('member')}
+                className="p-2 rounded-lg border border-sky-200 bg-sky-50 text-sky-900 font-semibold hover:bg-sky-100 text-left transition cursor-pointer"
+              >
+                👤 {isBn ? 'সাধারণ সদস্য' : 'Member (CRK-002)'}
+              </button>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-emerald-900 text-center text-xs">
+            <span className="font-semibold block">🔒 {isBn ? 'লাইভ সিকিউর প্রমাণীকরণ' : 'Live Secure Authentication'}</span>
+            <span className="text-[11px] text-emerald-700">
+              {isBn ? 'সুপাবেস ডাটাবেজ ভেরিফিকেশন সক্রিয়' : 'Supabase Identity Verification Active'}
+            </span>
+          </div>
+        )}
 
         {/* Register footer link */}
         <div className="text-center pt-2">

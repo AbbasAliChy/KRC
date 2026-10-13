@@ -20,7 +20,7 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigate,
 }) => {
   const { language, toggleLanguage } = useLanguage();
-  const { currentUser, currentRole, loginAsDemoUser } = useAuth();
+  const { currentUser, currentRole, loginAsDemoUser, isDemoMode } = useAuth();
   const [showRoleMenu, setShowRoleMenu] = useState(false);
 
   const isBn = language === 'bn';
@@ -66,42 +66,60 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Right: Actions */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Quick Demo Role Switcher (Helps effortlessly inspect RBAC features) */}
+          {/* Role Display & Demo Switcher */}
           <div className="relative">
-            <button
-              onClick={() => setShowRoleMenu(!showRoleMenu)}
-              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border transition ${
-                roleLabels[currentRole].color
-              }`}
-              title="ভূমিকা পরিবর্তন (Role Switcher)"
-            >
-              <Shield className="w-3 h-3 shrink-0" />
-              <span className="max-w-[75px] sm:max-w-none truncate">
-                {isBn ? roleLabels[currentRole].bn : roleLabels[currentRole].en}
-              </span>
-              <ChevronDown className="w-3 h-3 opacity-60" />
-            </button>
+            {isDemoMode ? (
+              <>
+                <button
+                  onClick={() => setShowRoleMenu(!showRoleMenu)}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                    roleLabels[currentRole].color
+                  }`}
+                  title={isBn ? "ডেমো ভূমিকা পরিবর্তন" : "Switch Demo Role"}
+                >
+                  <Shield className="w-3 h-3 shrink-0" />
+                  <span className="max-w-[75px] sm:max-w-none truncate">
+                    {isBn ? roleLabels[currentRole].bn : roleLabels[currentRole].en}
+                  </span>
+                  <span className="text-[9px] px-1 py-0.2 bg-amber-200 text-amber-900 rounded font-black tracking-tight">DEMO</span>
+                  <ChevronDown className="w-3 h-3 opacity-60" />
+                </button>
 
-            {showRoleMenu && (
-              <div
-                className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl shadow-xl border border-slate-100 py-1.5 z-50 text-xs animate-in fade-in duration-150"
-                onClick={() => setShowRoleMenu(false)}
-              >
-                <div className="px-3 py-1 text-[10px] uppercase font-bold text-slate-400 tracking-wider border-b border-slate-100">
-                  {isBn ? 'ভূমিকা অনুযায়ী পরীক্ষা করুন' : 'Test as Role:'}
-                </div>
-                {(Object.keys(roleLabels) as UserRole[]).map(r => (
-                  <button
-                    key={r}
-                    onClick={() => loginAsDemoUser(r)}
-                    className={`w-full text-left px-3 py-2 flex items-center justify-between hover:bg-slate-50 transition cursor-pointer ${
-                      currentRole === r ? 'font-bold text-blue-700 bg-blue-50/50' : 'text-slate-700'
-                    }`}
+                {showRoleMenu && (
+                  <div
+                    className="absolute right-0 mt-1.5 w-56 bg-white rounded-xl shadow-xl border border-slate-100 py-1.5 z-50 text-xs animate-in fade-in duration-150"
+                    onClick={() => setShowRoleMenu(false)}
                   >
-                    <span>{isBn ? roleLabels[r].bn : roleLabels[r].en}</span>
-                    {currentRole === r && <span className="w-1.5 h-1.5 rounded-full bg-blue-600"></span>}
-                  </button>
-                ))}
+                    <div className="px-3 py-1.5 text-[10px] uppercase font-bold text-amber-800 bg-amber-50 border-b border-amber-100 flex items-center justify-between">
+                      <span>{isBn ? 'ডেমো মোড: ভূমিকা পরীক্ষা' : 'Demo Mode Role Testing'}</span>
+                      <span className="text-[8px] bg-amber-200 px-1 rounded">Sandbox</span>
+                    </div>
+                    {(Object.keys(roleLabels) as UserRole[]).map(r => (
+                      <button
+                        key={r}
+                        onClick={() => loginAsDemoUser(r)}
+                        className={`w-full text-left px-3 py-2 flex items-center justify-between hover:bg-slate-50 transition cursor-pointer ${
+                          currentRole === r ? 'font-bold text-blue-700 bg-blue-50/50' : 'text-slate-700'
+                        }`}
+                      >
+                        <span>{isBn ? roleLabels[r].bn : roleLabels[r].en}</span>
+                        {currentRole === r && <span className="w-1.5 h-1.5 rounded-full bg-blue-600"></span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div
+                className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border ${
+                  roleLabels[currentRole].color
+                }`}
+                title={isBn ? "ডাটাবেজ সংরক্ষিত ভূমিকা" : "Database Verified Role"}
+              >
+                <Shield className="w-3 h-3 shrink-0 text-emerald-600" />
+                <span className="max-w-[75px] sm:max-w-none truncate">
+                  {isBn ? roleLabels[currentRole].bn : roleLabels[currentRole].en}
+                </span>
               </div>
             )}
           </div>

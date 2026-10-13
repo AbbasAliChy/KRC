@@ -28,7 +28,7 @@ export const FinancePage: React.FC<FinancePageProps> = ({
   onAddTransaction,
 }) => {
   const { language } = useLanguage();
-  const { hasPermission, loginAsDemoUser } = useAuth();
+  const { hasPermission, loginAsDemoUser, isDemoMode } = useAuth();
   const isBn = language === 'bn';
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -54,17 +54,24 @@ export const FinancePage: React.FC<FinancePageProps> = ({
           </p>
         </div>
 
-        <div className="p-3 bg-blue-50 rounded-2xl border border-blue-200 text-xs text-blue-900 space-y-2">
-          <p className="font-semibold">
-            {isBn ? 'পরীক্ষার সুবিধার্থে নিচে ক্লিক করে ভূমিকা পরিবর্তন করুন:' : 'Switch to Treasurer role to test:'}
-          </p>
-          <button
-            onClick={() => loginAsDemoUser('treasurer')}
-            className="w-full py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl transition cursor-pointer shadow-xs"
-          >
-            💰 {isBn ? 'কোষাধ্যক্ষ (Treasurer) হিসেবে প্রবেশ করুন' : 'Test as Treasurer'}
-          </button>
-        </div>
+        {isDemoMode ? (
+          <div className="p-3 bg-blue-50 rounded-2xl border border-blue-200 text-xs text-blue-900 space-y-2">
+            <p className="font-semibold">
+              {isBn ? 'স্যান্ডবক্স ডেমো মোডে পরীক্ষার জন্য:' : 'Sandbox Demo Mode Testing:'}
+            </p>
+            <button
+              onClick={() => loginAsDemoUser('treasurer')}
+              className="w-full py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl transition cursor-pointer shadow-xs"
+            >
+              💰 {isBn ? 'কোষাধ্যক্ষ (Treasurer) হিসেবে প্রবেশ করুন' : 'Test as Treasurer'}
+            </button>
+          </div>
+        ) : (
+          <div className="p-3 bg-slate-100 rounded-2xl border border-slate-200 text-xs text-slate-700">
+            <span className="font-semibold block text-slate-900">🔒 {isBn ? 'লাইভ প্রোডাকশন মোড' : 'Live Production Mode'}</span>
+            <span>{isBn ? 'আর্থিক তথ্য দেখতে অনুমোদিত কোষাধ্যক্ষ বা অ্যাডমিন অ্যাকাউন্ট প্রয়োজন।' : 'Requires authorized Treasurer or Admin credentials.'}</span>
+          </div>
+        )}
       </div>
     );
   }

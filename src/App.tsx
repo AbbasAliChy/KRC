@@ -80,7 +80,7 @@ type ScreenName =
 
 function MainAppContent() {
   const { language } = useLanguage();
-  const { currentUser, logout } = useAuth();
+  const { currentUser, currentRole, logout } = useAuth();
   const isBn = language === 'bn';
 
   // Navigation State
@@ -104,22 +104,59 @@ function MainAppContent() {
   const [albums, setAlbums] = useState<Album[]>([]);
   const [sports, setSports] = useState<SportsCompetition[]>([]);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
-  const [financeSummary, setFinanceSummary] = useState<FinancialSummary>(dataService.getFinanceSummary());
+  const emptyFinanceSummary: FinancialSummary = {
+    period: '২০২৬',
+    periodEn: '2026',
+    totalIncome: 0,
+    totalExpense: 0,
+    balance: 0,
+    incomeCategories: [],
+    expenseCategories: [],
+  };
+
+  const [financeSummary, setFinanceSummary] = useState<FinancialSummary>(() => {
+    try {
+      return dataService.getFinanceSummary(currentRole);
+    } catch {
+      return emptyFinanceSummary;
+    }
+  });
   const [transactions, setTransactions] = useState<FinancialTransaction[]>([]);
   const [activities, setActivities] = useState<ClubActivity[]>([]);
   const [documents, setDocuments] = useState<ClubDocument[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [dbNotice, setDbNotice] = useState<string | null>(null);
 
   // Reload all reactive data
-  const refreshData = () => {
-    setMembers(dataService.getMembers());
+  const refreshData = async () => {
+    try {
+      const memberList = await dataService.getMembers();
+      setMembers(memberList);
+      const dbErr = dataService.getLastDatabaseError();
+      setDbNotice(dbErr);
+    } catch {
+      setMembers(dataService.getMembersSync());
+      setDbNotice(dataService.getLastDatabaseError());
+    }
     setNotices(dataService.getNotices());
     setEvents(dataService.getEvents());
     setAlbums(dataService.getAlbums());
     setSports(dataService.getSports());
     setMeetings(dataService.getMeetings());
-    setFinanceSummary(dataService.getFinanceSummary());
-    setTransactions(dataService.getTransactions());
+
+    // Only load finance data for authorized roles
+    if (['treasurer', 'admin', 'super_admin'].includes(currentRole)) {
+      try {
+        setFinanceSummary(dataService.getFinanceSummary(currentRole));
+        setTransactions(dataService.getTransactions(currentRole));
+      } catch (e) {
+        console.warn('Finance data restricted:', e);
+      }
+    } else {
+      setFinanceSummary(emptyFinanceSummary);
+      setTransactions([]);
+    }
+
     setActivities(dataService.getActivities());
     setDocuments(dataService.getDocuments());
     setNotifications(dataService.getNotifications());
@@ -127,7 +164,7 @@ function MainAppContent() {
 
   useEffect(() => {
     refreshData();
-  }, []);
+  }, [currentRole, currentUser?.id]);
 
   const navigateTo = (newScreen: ScreenName | string, param?: string) => {
     setSelectedParam(param || null);
@@ -137,49 +174,85 @@ function MainAppContent() {
 
   // Workflow Handlers
   const handleApproveMember = (id: string) => {
-    dataService.updateMemberStatus(id, 'Active');
-    refreshData();
+    try {
+      dataService.updateMemberStatus(id, 'Active', currentRole, currentUser?.id);
+      refreshData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'সদস্য অনুমোদন ব্যর্থ হয়েছে।');
+    }
   };
 
   const handleRejectMember = (id: string) => {
-    dataService.updateMemberStatus(id, 'Rejected');
-    refreshData();
+    try {
+      dataService.updateMemberStatus(id, 'Rejected', currentRole, currentUser?.id);
+      refreshData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'প্রত্যাখ্যান ব্যর্থ হয়েছে।');
+    }
   };
 
   const handleCreateNotice = (noticeData: Omit<Notice, 'id'>) => {
-    dataService.createNotice(noticeData);
-    refreshData();
+    try {
+      dataService.createNotice(noticeData, currentRole);
+      refreshData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'নোটিশ তৈরি ব্যর্থ হয়েছে।');
+    }
   };
 
   const handleDeleteNotice = (id: string) => {
-    dataService.deleteNotice(id);
-    refreshData();
+    try {
+      dataService.deleteNotice(id, currentRole);
+      refreshData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'নোটিশ মোছা ব্যর্থ হয়েছে।');
+    }
   };
 
   const handleTogglePinNotice = (id: string) => {
-    dataService.togglePinNotice(id);
-    refreshData();
+    try {
+      dataService.togglePinNotice(id, currentRole);
+      refreshData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'পিন পরিবর্তন ব্যর্থ হয়েছে।');
+    }
   };
 
   const handleCreateEvent = (eventData: Omit<ClubEvent, 'id' | 'participantsCount'>) => {
-    dataService.createEvent(eventData);
-    refreshData();
+    try {
+      dataService.createEvent(eventData, currentRole);
+      refreshData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'ইভেন্ট তৈরি ব্যর্থ হয়েছে।');
+    }
   };
 
   const handleToggleRSVP = (eventId: string) => {
-    dataService.toggleEventRSVP(eventId);
-    refreshData();
+    try {
+      dataService.toggleEventRSVP(eventId);
+      refreshData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'RSVP ব্যর্থ হয়েছে।');
+    }
   };
 
   const handleAddTransaction = (txData: Omit<FinancialTransaction, 'id'>) => {
-    dataService.addTransaction(txData);
-    refreshData();
+    try {
+      dataService.addTransaction(txData, currentRole);
+      refreshData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'লেনদেন এন্ট্রি ব্যর্থ হয়েছে।');
+    }
   };
 
   const handleAddPhotoToAlbum = (photo: { url: string; caption: string; captionEn: string }) => {
     if (selectedParam) {
-      dataService.addPhotoToAlbum(selectedParam, photo);
-      refreshData();
+      try {
+        dataService.addPhotoToAlbum(selectedParam, photo, currentRole);
+        refreshData();
+      } catch (err: unknown) {
+        alert(err instanceof Error ? err.message : 'ছবি আপলোড ব্যর্থ হয়েছে।');
+      }
     }
   };
 
@@ -190,20 +263,32 @@ function MainAppContent() {
     year: string,
     coverImage: string
   ) => {
-    const newAlb = dataService.createAlbum(title, titleEn, category, year, coverImage);
-    refreshData();
-    navigateTo('albumDetail', newAlb.id);
+    try {
+      const newAlb = dataService.createAlbum(title, titleEn, category, year, coverImage, currentRole);
+      refreshData();
+      navigateTo('albumDetail', newAlb.id);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'অ্যালবাম তৈরি ব্যর্থ হয়েছে।');
+    }
   };
 
   const handleCreateMeeting = (meetingData: Omit<Meeting, 'id'>) => {
-    dataService.createMeeting(meetingData);
-    refreshData();
+    try {
+      dataService.createMeeting(meetingData, currentRole);
+      refreshData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'সভা আহ্বান ব্যর্থ হয়েছে।');
+    }
   };
 
   const handleUpdateMemberProfile = (updated: Partial<UserProfile>) => {
     if (selectedParam) {
-      dataService.updateMemberProfile({ id: selectedParam, ...updated });
-      refreshData();
+      try {
+        dataService.updateMemberProfile({ id: selectedParam, ...updated }, currentRole, currentUser?.id);
+        refreshData();
+      } catch (err: unknown) {
+        alert(err instanceof Error ? err.message : 'প্রোফাইল আপডেট ব্যর্থ হয়েছে।');
+      }
     }
   };
 
@@ -474,6 +559,39 @@ function MainAppContent() {
           currentScreen={screen}
           onNavigate={navigateTo}
         />
+
+        {/* Supabase Connection Alert Banner (if database returned a permission or connection issue) */}
+        {dbNotice && (
+          <div className="mx-3 sm:mx-4 mt-3 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start justify-between gap-2 shadow-xs animate-in fade-in">
+            <div className="flex items-start gap-2">
+              <span className="text-base leading-none">⚠️</span>
+              <div>
+                <p className="font-bold">
+                  {isBn ? 'সুপাবেস ডাটাবেজ পারমিশন সমস্যা:' : 'Supabase Permission Notice:'}
+                </p>
+                <p className="text-[11px] text-amber-800 mt-0.5">
+                  {isBn
+                    ? `সুপাবেস টেবিলে অ্যাক্সেস সমস্যা (${dbNotice})। অ্যাডমিন ড্যাশবোর্ডের গাইড থেকে ২-লাইনের পারমিশন ফিক্স SQL কোডটি রান করুন।`
+                    : `Database permission error: ${dbNotice}. Please run the Quick Fix SQL in Supabase SQL Editor.`}
+                </p>
+                <button
+                  onClick={() => navigateTo('admin')}
+                  className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-bold text-[10px] transition cursor-pointer"
+                >
+                  <span>{isBn ? 'অ্যাডমিন ড্যাশবোর্ডে সমাধান দেখুন' : 'View Fix in Admin'}</span>
+                  <span>→</span>
+                </button>
+              </div>
+            </div>
+            <button
+              onClick={() => setDbNotice(null)}
+              className="text-amber-500 hover:text-amber-700 p-1 rounded-lg text-xs font-bold cursor-pointer"
+              title="Dismiss"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {/* Main Body */}
         <main className="flex-1 p-3 sm:p-4">
