@@ -19,6 +19,7 @@ import {
 // Layout & Common Components
 import { Header } from './components/layout/Header';
 import { BottomNav } from './components/layout/BottomNav';
+import { MobileStatusBar } from './components/layout/MobileStatusBar';
 import { DrawerMenu } from './components/layout/DrawerMenu';
 import { NotificationModal } from './components/common/NotificationModal';
 import { OfflineBanner } from './components/common/OfflineBanner';
@@ -49,6 +50,8 @@ import { ActivitiesPage } from './pages/ActivitiesPage';
 import { MyProfilePage } from './pages/MyProfilePage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AboutContactPage } from './pages/AboutContactPage';
+import { BloodBankPage } from './pages/BloodBankPage';
+import { testConnection } from './lib/firebase';
 
 import { Smartphone, Monitor } from 'lucide-react';
 
@@ -72,6 +75,7 @@ type ScreenName =
   | 'finance'
   | 'documents'
   | 'activities'
+  | 'bloodBank'
   | 'myProfile'
   | 'more'
   | 'admin'
@@ -83,6 +87,10 @@ function MainAppContent() {
   const { currentUser, currentRole, logout } = useAuth();
   const isBn = language === 'bn';
 
+  useEffect(() => {
+    testConnection();
+  }, []);
+
   // Navigation State
   const [screen, setScreen] = useState<ScreenName>('splash');
   const [selectedParam, setSelectedParam] = useState<string | null>(null);
@@ -90,7 +98,7 @@ function MainAppContent() {
   // Layout UI states
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
-  const [isMobileFrameView, setIsMobileFrameView] = useState(false);
+  const [isMobileFrameView, setIsMobileFrameView] = useState(true);
 
   // Quick Action Modals from Admin
   const [isCreateNoticeOpen, setIsCreateNoticeOpen] = useState(false);
@@ -125,18 +133,13 @@ function MainAppContent() {
   const [activities, setActivities] = useState<ClubActivity[]>([]);
   const [documents, setDocuments] = useState<ClubDocument[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [dbNotice, setDbNotice] = useState<string | null>(null);
-
   // Reload all reactive data
   const refreshData = async () => {
     try {
       const memberList = await dataService.getMembers();
       setMembers(memberList);
-      const dbErr = dataService.getLastDatabaseError();
-      setDbNotice(dbErr);
     } catch {
       setMembers(dataService.getMembersSync());
-      setDbNotice(dataService.getLastDatabaseError());
     }
     setNotices(dataService.getNotices());
     setEvents(dataService.getEvents());
@@ -350,6 +353,7 @@ function MainAppContent() {
       <LoginPage
         onSuccess={() => setScreen('home')}
         onNavigateRegister={() => setScreen('register')}
+        onNavigateHome={() => setScreen('home')}
       />
     );
   }
@@ -363,6 +367,7 @@ function MainAppContent() {
           setScreen(dest as ScreenName);
         }}
         onNavigateLogin={() => setScreen('login')}
+        onNavigateHome={() => setScreen('home')}
       />
     );
   }
@@ -495,6 +500,9 @@ function MainAppContent() {
       case 'activities':
         return <ActivitiesPage activities={activities} />;
 
+      case 'bloodBank':
+        return <BloodBankPage />;
+
       case 'myProfile':
         return (
           <MyProfilePage
@@ -540,17 +548,20 @@ function MainAppContent() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col items-center">
+    <div className="min-h-screen bg-slate-900 sm:bg-gradient-to-b sm:from-slate-950 sm:via-slate-900 sm:to-slate-950 flex flex-col items-center justify-start sm:py-6 sm:px-4">
       <OfflineBanner />
 
-      {/* Frame Container (Supports both responsive desktop view and 390px mobile phone simulation mode) */}
+      {/* Frame Container (Smartphone Simulation on Desktop / Full Screen Native on Mobile) */}
       <div
         className={`w-full bg-slate-50 min-h-screen flex flex-col relative transition-all duration-300 ${
           isMobileFrameView
-            ? 'max-w-[420px] my-4 rounded-3xl shadow-2xl border-4 border-slate-800 overflow-hidden min-h-[850px]'
-            : 'max-w-2xl shadow-sm'
+            ? 'max-w-[430px] rounded-none sm:rounded-[44px] shadow-2xl sm:border-[7px] sm:border-slate-800 overflow-hidden sm:min-h-[860px]'
+            : 'max-w-2xl shadow-md sm:rounded-2xl overflow-hidden'
         }`}
       >
+        {/* Native Mobile Status Bar */}
+        <MobileStatusBar />
+
         {/* Header */}
         <Header
           onOpenDrawer={() => setIsDrawerOpen(true)}
@@ -560,41 +571,8 @@ function MainAppContent() {
           onNavigate={navigateTo}
         />
 
-        {/* Supabase Connection Alert Banner (if database returned a permission or connection issue) */}
-        {dbNotice && (
-          <div className="mx-3 sm:mx-4 mt-3 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start justify-between gap-2 shadow-xs animate-in fade-in">
-            <div className="flex items-start gap-2">
-              <span className="text-base leading-none">⚠️</span>
-              <div>
-                <p className="font-bold">
-                  {isBn ? 'সুপাবেস ডাটাবেজ পারমিশন সমস্যা:' : 'Supabase Permission Notice:'}
-                </p>
-                <p className="text-[11px] text-amber-800 mt-0.5">
-                  {isBn
-                    ? `সুপাবেস টেবিলে অ্যাক্সেস সমস্যা (${dbNotice})। অ্যাডমিন ড্যাশবোর্ডের গাইড থেকে ২-লাইনের পারমিশন ফিক্স SQL কোডটি রান করুন।`
-                    : `Database permission error: ${dbNotice}. Please run the Quick Fix SQL in Supabase SQL Editor.`}
-                </p>
-                <button
-                  onClick={() => navigateTo('admin')}
-                  className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-bold text-[10px] transition cursor-pointer"
-                >
-                  <span>{isBn ? 'অ্যাডমিন ড্যাশবোর্ডে সমাধান দেখুন' : 'View Fix in Admin'}</span>
-                  <span>→</span>
-                </button>
-              </div>
-            </div>
-            <button
-              onClick={() => setDbNotice(null)}
-              className="text-amber-500 hover:text-amber-700 p-1 rounded-lg text-xs font-bold cursor-pointer"
-              title="Dismiss"
-            >
-              ✕
-            </button>
-          </div>
-        )}
-
         {/* Main Body */}
-        <main className="flex-1 p-3 sm:p-4">
+        <main className="flex-1 p-3 sm:p-4 pb-20">
           {renderScreen()}
         </main>
 

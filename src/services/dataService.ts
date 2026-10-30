@@ -13,6 +13,7 @@ import {
   NotificationItem,
   MemberStatus,
   UserRole,
+  BloodDonor,
 } from '../types';
 import {
   initialMembers,
@@ -27,22 +28,37 @@ import {
   initialActivities,
   initialDocuments,
   initialNotifications,
+  initialBloodDonors,
 } from './mockData';
-import { isSupabaseConfigured, supabase, testSupabaseConnection, ConnectionStatus } from './supabaseClient';
+import {
+  db,
+  auth,
+  OperationType,
+  handleFirestoreError,
+  testConnection,
+} from '../lib/firebase';
+import {
+  collection,
+  doc,
+  getDocs,
+  setDoc,
+  deleteDoc,
+} from 'firebase/firestore';
 
 const STORAGE_KEYS = {
-  MEMBERS: 'krc_members_data',
-  COMMITTEES: 'krc_committees_data',
-  NOTICES: 'krc_notices_data',
-  EVENTS: 'krc_events_data',
-  SPORTS: 'krc_sports_data',
-  ALBUMS: 'krc_albums_data',
-  MEETINGS: 'krc_meetings_data',
-  FINANCE_SUMMARY: 'krc_finance_summary_data',
-  TRANSACTIONS: 'krc_transactions_data',
-  ACTIVITIES: 'krc_activities_data',
-  DOCUMENTS: 'krc_documents_data',
-  NOTIFICATIONS: 'krc_notifications_data',
+  MEMBERS: 'krc_live_v3_members',
+  COMMITTEES: 'krc_live_v3_committees',
+  NOTICES: 'krc_live_v3_notices',
+  EVENTS: 'krc_live_v3_events',
+  SPORTS: 'krc_live_v3_sports',
+  ALBUMS: 'krc_live_v3_albums',
+  MEETINGS: 'krc_live_v3_meetings',
+  FINANCE_SUMMARY: 'krc_live_v3_finance_summary',
+  TRANSACTIONS: 'krc_live_v3_transactions',
+  ACTIVITIES: 'krc_live_v3_activities',
+  DOCUMENTS: 'krc_live_v3_documents',
+  NOTIFICATIONS: 'krc_live_v3_notifications',
+  BLOOD_DONORS: 'krc_live_v3_blood_donors',
 };
 
 function loadFromStorage<T>(key: string, fallback: T): T {
@@ -63,16 +79,51 @@ function saveToStorage<T>(key: string, data: T): void {
   }
 }
 
+export interface FirebaseConnectionStatus {
+  isConfigured: boolean;
+  isConnected: boolean;
+  projectId: string;
+  databaseId: string;
+  error?: string;
+}
+
 class DataService {
-  /**
-   * Indicates whether the application is running in real Supabase production mode.
-   * If false, the application is strictly running in isolated Demo Mode.
-   */
-  isProduction(): boolean {
-    return isSupabaseConfigured();
+  private lastDatabaseError: string | null = null;
+  private isFirebaseConnected = false;
+
+  constructor() {
+    this.initFirebaseCheck();
   }
 
-  private lastDatabaseError: string | null = null;
+  private async initFirebaseCheck() {
+    try {
+      const ok = await testConnection();
+      this.isFirebaseConnected = ok;
+    } catch {
+      this.isFirebaseConnected = false;
+    }
+  }
+
+  async getConnectionStatus(): Promise<FirebaseConnectionStatus> {
+    try {
+      const ok = await testConnection();
+      this.isFirebaseConnected = ok;
+      return {
+        isConfigured: true,
+        isConnected: ok,
+        projectId: 'corded-wall-401dl',
+        databaseId: 'ai-studio-kanchanarenaissa-78562634-27ee-4bc8-9ed7-a46e562627f5',
+      };
+    } catch (e) {
+      return {
+        isConfigured: true,
+        isConnected: false,
+        projectId: 'corded-wall-401dl',
+        databaseId: 'ai-studio-kanchanarenaissa-78562634-27ee-4bc8-9ed7-a46e562627f5',
+        error: e instanceof Error ? e.message : String(e),
+      };
+    }
+  }
 
   getLastDatabaseError(): string | null {
     return this.lastDatabaseError;
@@ -82,61 +133,26 @@ class DataService {
     this.lastDatabaseError = null;
   }
 
-  async getConnectionStatus(): Promise<ConnectionStatus> {
-    return testSupabaseConnection();
-  }
-
   // ==========================================
   // MEMBERS MANAGEMENT
   // ==========================================
   async getMembers(): Promise<UserProfile[]> {
-    if (this.isProduction() && supabase) {
-      try {
-        const { data, error } = await supabase
-          .from('profiles')
-          .select('*')
-          .order('created_at', { ascending: false });
-
-        if (error) {
-          console.warn('Supabase profiles query error:', error.message);
-          this.lastDatabaseError = error.message;
-          return loadFromStorage(STORAGE_KEYS.MEMBERS, initialMembers);
-        }
-
-        this.lastDatabaseError = null;
-        if (data && data.length > 0) {
-          return data.map(p => ({
-            id: p.id,
-            memberId: p.member_id,
-            fullName: p.full_name,
-            fullNameEn: p.full_name_en || p.full_name,
-            email: p.email,
-            mobile: p.mobile,
-            role: p.role,
-            status: p.status,
-            avatarUrl: p.avatar_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=400&h=400&q=80',
-            address: p.address,
-            addressEn: p.address_en || p.address,
-            dateOfBirth: p.date_of_birth,
-            bloodGroup: p.blood_group,
-            occupation: p.occupation,
-            occupationEn: p.occupation_en,
-            joinedDate: p.joined_date,
-            joinedDateEn: p.joined_date,
-            designation: p.designation,
-            designationEn: p.designation_en,
-          }));
-        }
-
-        return loadFromStorage(STORAGE_KEYS.MEMBERS, initialMembers);
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.lastDatabaseError = msg;
-        return loadFromStorage(STORAGE_KEYS.MEMBERS, initialMembers);
+    const cached = this.getMembersSync();
+    try {
+      const snapshot = await getDocs(collection(db, 'members'));
+      if (!snapshot.empty) {
+        const remoteMembers: UserProfile[] = [];
+        snapshot.forEach(docSnap => {
+          remoteMembers.push(docSnap.data() as UserProfile);
+        });
+        saveToStorage(STORAGE_KEYS.MEMBERS, remoteMembers);
+        return remoteMembers;
       }
+    } catch (error) {
+      // If error occurs, catch and log properly
+      console.warn('Could not fetch from Firestore, serving cached members:', error);
     }
-
-    return loadFromStorage(STORAGE_KEYS.MEMBERS, initialMembers);
+    return cached;
   }
 
   getMembersSync(): UserProfile[] {
@@ -145,38 +161,22 @@ class DataService {
 
   getMemberById(idOrMemberId: string): UserProfile | undefined {
     const members = this.getMembersSync();
-    return members.find(m => m.id === idOrMemberId || m.memberId.toLowerCase() === idOrMemberId.toLowerCase());
+    return members.find(
+      m => m.id === idOrMemberId || m.memberId.toLowerCase() === idOrMemberId.toLowerCase()
+    );
   }
 
   /**
    * Approves or updates member status.
    * Enforces role security: caller must be admin or super_admin.
-   * Explicitly prevents users from approving their own application.
    */
   updateMemberStatus(id: string, status: MemberStatus, actorRole?: UserRole, actorId?: string): UserProfile {
-    // Validate authorization
     if (!actorRole || !['admin', 'super_admin'].includes(actorRole)) {
       throw new Error('অননুমোদিত অ্যাক্সেস: কেবলমাত্র ক্লাবের অ্যাডমিন বা সুপার অ্যাডমিন সদস্য অনুমোদন করতে পারেন।');
     }
 
-    // A pending member or any user cannot approve themselves
     if (actorId && actorId === id) {
       throw new Error('নিরাপত্তা নিয়ম লঙ্ঘন: একজন সদস্য বা আবেদনকারী নিজের সদস্যপদ অনুমোদন করতে পারেন না।');
-    }
-
-    if (this.isProduction() && supabase) {
-      supabase
-        .from('profiles')
-        .update({
-          status: status,
-          role: status === 'Active' ? 'member' : 'guest',
-        })
-        .eq('id', id)
-        .then(({ error }) => {
-          if (error) {
-            console.error('Supabase update failed:', error.message);
-          }
-        });
     }
 
     const members = this.getMembersSync();
@@ -185,12 +185,21 @@ class DataService {
       throw new Error('সদস্য পাওয়া যায়নি।');
     }
 
-    // A pending member cannot approve themselves
     members[index].status = status;
     if (status === 'Active' && members[index].role === 'guest') {
       members[index].role = 'member';
     }
     saveToStorage(STORAGE_KEYS.MEMBERS, members);
+
+    // Sync to Firestore
+    try {
+      const path = `members/${id}`;
+      setDoc(doc(db, 'members', id), members[index]).catch(err => {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      });
+    } catch {
+      // Background sync
+    }
 
     this.addNotification({
       title: `সদস্য স্ট্যাটাস আপডেট: ${members[index].fullName}`,
@@ -203,10 +212,6 @@ class DataService {
     return members[index];
   }
 
-  /**
-   * Updates profile data.
-   * Enforces that non-admins cannot modify role or status, and non-admins can only update own profile.
-   */
   updateMemberProfile(
     updated: Partial<UserProfile> & { id: string },
     actorRole?: UserRole,
@@ -220,48 +225,32 @@ class DataService {
 
     const target = members[index];
 
-    // If attempting to alter role or status without admin privileges
     if ((updated.role && updated.role !== target.role) || (updated.status && updated.status !== target.status)) {
       if (!actorRole || !['admin', 'super_admin'].includes(actorRole)) {
         throw new Error('অননুমোদিত: সাধারণ সদস্য নিজের ভূমিকা বা স্ট্যাটাস পরিবর্তন করতে পারে না।');
       }
     }
 
-    // Non-admin can only update their own profile
     if (actorId && actorId !== target.id && (!actorRole || !['admin', 'super_admin'].includes(actorRole))) {
       throw new Error('অননুমোদিত: আপনি অন্যের প্রোফাইল সম্পাদনা করতে পারেন না।');
     }
 
-    if (this.isProduction() && supabase) {
-      supabase
-        .from('profiles')
-        .update({
-          full_name: updated.fullName,
-          full_name_en: updated.fullNameEn,
-          mobile: updated.mobile,
-          email: updated.email,
-          address: updated.address,
-          blood_group: updated.bloodGroup,
-          occupation: updated.occupation,
-          avatar_url: updated.avatarUrl,
-        })
-        .eq('id', updated.id)
-        .then(({ error }) => {
-          if (error) {
-            console.error('Supabase profile update failed:', error.message);
-          }
-        });
-    }
-
     members[index] = { ...target, ...updated };
     saveToStorage(STORAGE_KEYS.MEMBERS, members);
+
+    // Sync to Firestore
+    try {
+      const path = `members/${updated.id}`;
+      setDoc(doc(db, 'members', updated.id), members[index]).catch(err => {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      });
+    } catch {
+      // Handled
+    }
+
     return members[index];
   }
 
-  /**
-   * Registers a new applicant.
-   * New applicant is strictly initialized with Pending status and guest role.
-   */
   registerMember(data: {
     fullName: string;
     fullNameEn: string;
@@ -288,7 +277,7 @@ class DataService {
       addressEn: data.addressEn || data.address,
       dateOfBirth: data.dateOfBirth,
       role: 'guest',
-      status: 'Pending', // Strictly pending! Cannot self-activate.
+      status: 'Pending',
       avatarUrl: data.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=400&h=400&q=80',
       joinedDate: 'আজ, ২০২৬',
       joinedDateEn: 'Today, 2026',
@@ -299,6 +288,16 @@ class DataService {
 
     members.unshift(newMember);
     saveToStorage(STORAGE_KEYS.MEMBERS, members);
+
+    // Sync to Firestore
+    try {
+      const path = `members/${newMember.id}`;
+      setDoc(doc(db, 'members', newMember.id), newMember).catch(err => {
+        handleFirestoreError(err, OperationType.CREATE, path);
+      });
+    } catch {
+      // Local fallback
+    }
 
     this.addNotification({
       title: 'নতুন সদস্য আবেদন জমা হয়েছে',
@@ -334,6 +333,22 @@ class DataService {
     return loadFromStorage(STORAGE_KEYS.NOTICES, initialNotices);
   }
 
+  async fetchNotices(): Promise<Notice[]> {
+    const cached = this.getNotices();
+    try {
+      const snapshot = await getDocs(collection(db, 'notices'));
+      if (!snapshot.empty) {
+        const notices: Notice[] = [];
+        snapshot.forEach(docSnap => notices.push(docSnap.data() as Notice));
+        saveToStorage(STORAGE_KEYS.NOTICES, notices);
+        return notices;
+      }
+    } catch {
+      // Serve cached
+    }
+    return cached;
+  }
+
   createNotice(noticeData: Omit<Notice, 'id'>, actorRole?: UserRole): Notice {
     if (!actorRole || !['admin', 'super_admin', 'secretary'].includes(actorRole)) {
       throw new Error('অননুমোদিত: কেবলমাত্র সম্পাদক ও অ্যাডমিন নোটিশ প্রকাশ করতে পারেন।');
@@ -347,6 +362,15 @@ class DataService {
     };
     notices.unshift(newNotice);
     saveToStorage(STORAGE_KEYS.NOTICES, notices);
+
+    try {
+      const path = `notices/${newNotice.id}`;
+      setDoc(doc(db, 'notices', newNotice.id), newNotice).catch(err => {
+        handleFirestoreError(err, OperationType.CREATE, path);
+      });
+    } catch {
+      // Sync
+    }
 
     this.addNotification({
       title: 'নতুন নোটিশ প্রকাশিত হয়েছে',
@@ -367,6 +391,15 @@ class DataService {
 
     const notices = this.getNotices().filter(n => n.id !== id);
     saveToStorage(STORAGE_KEYS.NOTICES, notices);
+
+    try {
+      const path = `notices/${id}`;
+      deleteDoc(doc(db, 'notices', id)).catch(err => {
+        handleFirestoreError(err, OperationType.DELETE, path);
+      });
+    } catch {
+      // Sync
+    }
   }
 
   togglePinNotice(id: string, actorRole?: UserRole): void {
@@ -423,6 +456,15 @@ class DataService {
     };
     events.unshift(newEvent);
     saveToStorage(STORAGE_KEYS.EVENTS, events);
+
+    try {
+      const path = `events/${newEvent.id}`;
+      setDoc(doc(db, 'events', newEvent.id), newEvent).catch(err => {
+        handleFirestoreError(err, OperationType.CREATE, path);
+      });
+    } catch {
+      // Background sync
+    }
 
     this.addNotification({
       title: 'নতুন ইভেন্ট ঘোষণা',
@@ -515,7 +557,7 @@ class DataService {
   }
 
   // ==========================================
-  // FINANCE (Strictly Treasurer / Admin)
+  // FINANCE (Treasurer / Admin)
   // ==========================================
   getFinanceSummary(actorRole?: UserRole): FinancialSummary {
     if (!actorRole || !['treasurer', 'admin', 'super_admin'].includes(actorRole)) {
@@ -544,6 +586,16 @@ class DataService {
     transactions.unshift(newTx);
     saveToStorage(STORAGE_KEYS.TRANSACTIONS, transactions);
 
+    // Sync to Firestore
+    try {
+      const path = `transactions/${newTx.id}`;
+      setDoc(doc(db, 'transactions', newTx.id), newTx).catch(err => {
+        handleFirestoreError(err, OperationType.CREATE, path);
+      });
+    } catch {
+      // Sync
+    }
+
     // Update summary
     const summary = loadFromStorage<FinancialSummary>(STORAGE_KEYS.FINANCE_SUMMARY, initialFinanceSummary);
     if (tx.type === 'income') {
@@ -555,6 +607,81 @@ class DataService {
     saveToStorage(STORAGE_KEYS.FINANCE_SUMMARY, summary);
 
     return newTx;
+  }
+
+  exportTransactionsToCSV(actorRole?: UserRole): string {
+    const txs = this.getTransactions(actorRole);
+    const headers = 'ID,তারিখ,বিবরণ,ধরন,খাত,পরিমাণ (টাকা),রসিদ নম্বর,লিপিবদ্ধকারী\n';
+    const rows = txs.map(t => 
+      `"${t.id}","${t.date}","${t.description.replace(/"/g, '""')}","${t.type === 'income' ? 'আয়' : 'ব্যয়'}","${t.category}","${t.amount}","${t.receiptNo}","${t.recordedBy}"`
+    ).join('\n');
+    return headers + rows;
+  }
+
+  // ==========================================
+  // EMERGENCY BLOOD HUB (কাঞ্চনা রক্তদান ডিরেক্টরি)
+  // ==========================================
+  getBloodDonors(): BloodDonor[] {
+    return loadFromStorage(STORAGE_KEYS.BLOOD_DONORS, initialBloodDonors);
+  }
+
+  async fetchBloodDonors(): Promise<BloodDonor[]> {
+    const cached = this.getBloodDonors();
+    try {
+      const snapshot = await getDocs(collection(db, 'blood_donors'));
+      if (!snapshot.empty) {
+        const donors: BloodDonor[] = [];
+        snapshot.forEach(docSnap => donors.push(docSnap.data() as BloodDonor));
+        saveToStorage(STORAGE_KEYS.BLOOD_DONORS, donors);
+        return donors;
+      }
+    } catch {
+      // Cached
+    }
+    return cached;
+  }
+
+  registerBloodDonor(donor: Omit<BloodDonor, 'id'>): BloodDonor {
+    const donors = this.getBloodDonors();
+    const newDonor: BloodDonor = {
+      ...donor,
+      id: `bd_${Date.now()}`,
+    };
+    donors.unshift(newDonor);
+    saveToStorage(STORAGE_KEYS.BLOOD_DONORS, donors);
+
+    try {
+      const path = `blood_donors/${newDonor.id}`;
+      setDoc(doc(db, 'blood_donors', newDonor.id), newDonor).catch(err => {
+        handleFirestoreError(err, OperationType.CREATE, path);
+      });
+    } catch {
+      // Local
+    }
+
+    return newDonor;
+  }
+
+  toggleDonorAvailability(id: string, actorRole?: UserRole, actorId?: string): BloodDonor {
+    const donors = this.getBloodDonors();
+    const index = donors.findIndex(d => d.id === id);
+    if (index === -1) {
+      throw new Error('রক্তদাতা পাওয়া যায়নি।');
+    }
+
+    donors[index].isAvailable = !donors[index].isAvailable;
+    saveToStorage(STORAGE_KEYS.BLOOD_DONORS, donors);
+
+    try {
+      const path = `blood_donors/${id}`;
+      setDoc(doc(db, 'blood_donors', id), donors[index]).catch(err => {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      });
+    } catch {
+      // Sync
+    }
+
+    return donors[index];
   }
 
   // ==========================================
@@ -593,7 +720,6 @@ class DataService {
     saveToStorage(STORAGE_KEYS.NOTIFICATIONS, notifs);
   }
 
-  // Reset demo
   resetToDemoDefaults(): void {
     Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
   }

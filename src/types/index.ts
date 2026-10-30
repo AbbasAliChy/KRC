@@ -249,3 +249,17 @@ export interface NotificationItem {
   isRead: boolean;
   linkScreen?: string;
 }
+
+export interface BloodDonor {
+  id: string;
+  name: string;
+  nameEn?: string;
+  bloodGroup: string; // e.g. A+, B+, O+, AB+
+  phone: string;
+  location: string; // e.g. কাঞ্চনা, চুনতি, সাতকানিয়া
+  locationEn?: string;
+  lastDonated?: string;
+  isAvailable: boolean;
+  memberId?: string;
+}
+

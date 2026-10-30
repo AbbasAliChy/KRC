@@ -19,6 +19,7 @@ import {
   Download,
   X,
   ChevronRight,
+  Droplet,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
@@ -78,6 +79,7 @@ export const DrawerMenu: React.FC<DrawerMenuProps> = ({
       title: isBn ? 'ইভেন্ট ও কার্যক্রম' : 'Programs & Activities',
       items: [
         { id: 'annualProgram', label: isBn ? 'বার্ষিক অনুষ্ঠান ২০২৬' : 'Annual Program 2026', icon: Sparkles, badge: isBn ? 'বিশেষ' : 'Special', color: 'text-amber-600' },
+        { id: 'bloodBank', label: isBn ? 'জরুরি রক্তদান সেবা' : 'Emergency Blood Hub', icon: Droplet, badge: isBn ? 'জরুরি' : 'Live', color: 'text-rose-600' },
         { id: 'sports', label: isBn ? 'বার্ষিক ক্রীড়া প্রতিযোগিতা' : 'Sports Competitions', icon: Trophy, color: 'text-emerald-600' },
         { id: 'gallery', label: isBn ? 'ছবি ও অ্যালবাম গ্যালারি' : 'Photo Gallery', icon: Image },
         { id: 'activities', label: isBn ? 'সামাজিক সেবা ও কার্যক্রম' : 'Social Activities', icon: HeartHandshake },

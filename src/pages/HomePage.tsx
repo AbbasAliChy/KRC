@@ -10,10 +10,13 @@ import {
   Users2,
   CalendarCheck,
   CircleDollarSign,
-  HeartHandshake,
   Sparkles,
-  PhoneCall,
   Clock,
+  Droplet,
+  Plus,
+  ShieldCheck,
+  BookOpen,
+  HeartHandshake,
 } from 'lucide-react';
 import { ClubEvent, Notice, CommitteeTerm, ClubActivity } from '../types';
 
@@ -33,16 +36,17 @@ export const HomePage: React.FC<HomePageProps> = ({
   activities,
 }) => {
   const { language, t } = useLanguage();
-  const { hasPermission } = useAuth();
+  const { hasPermission, currentRole, currentUser } = useAuth();
   const isBn = language === 'bn';
+  const isAdminOrDev = hasPermission(['super_admin', 'admin']);
 
   const quickActions = [
+    { id: 'bloodBank', label: isBn ? 'রক্তদান' : 'Blood Bank', icon: Droplet, color: 'bg-rose-50 text-rose-600' },
     { id: 'members', label: isBn ? 'সদস্যবৃন্দ' : 'Members', icon: Users, color: 'bg-blue-50 text-blue-700' },
     { id: 'events', label: isBn ? 'অনুষ্ঠান' : 'Events', icon: Calendar, color: 'bg-emerald-50 text-emerald-700' },
     { id: 'notices', label: isBn ? 'নোটিশ' : 'Notices', icon: Clock, color: 'bg-amber-50 text-amber-700' },
     { id: 'gallery', label: isBn ? 'গ্যালারি' : 'Gallery', icon: ImageIcon, color: 'bg-purple-50 text-purple-700' },
     { id: 'committee', label: isBn ? 'কমিটি' : 'Committee', icon: Users2, color: 'bg-sky-50 text-sky-700' },
-    { id: 'annualProgram', label: isBn ? 'বার্ষিক অনুষ্ঠান' : 'Annual Program', icon: Sparkles, color: 'bg-rose-50 text-rose-700' },
     { id: 'meetings', label: isBn ? 'সভাসমূহ' : 'Meetings', icon: CalendarCheck, color: 'bg-teal-50 text-teal-700' },
     {
       id: 'finance',
@@ -55,8 +59,8 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   return (
     <div className="space-y-4 pb-20 animate-in fade-in duration-200">
-      {/* 1. HERO BANNER (Matches Prototype Screen 1 & Screen 4) */}
-      <div className="relative rounded-3xl overflow-hidden shadow-lg border border-slate-200 bg-slate-900 mx-3 sm:mx-0">
+      {/* 1. HERO BANNER */}
+      <div className="relative rounded-3xl overflow-hidden shadow-lg border border-slate-200 bg-slate-900 mx-1 sm:mx-0">
         <div className="h-44 sm:h-52 w-full relative">
           <img
             src="https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=1000&q=80"
@@ -74,17 +78,41 @@ export const HomePage: React.FC<HomePageProps> = ({
               {isBn ? 'ঐক্য • উন্নয়ন • সেবা' : 'Unity • Development • Service'}
             </h2>
             <p className="text-xs sm:text-sm text-blue-100 font-medium mt-0.5">
-              {isBn ? 'একটি সুন্দর আগামী গড়ার প্রত্যয়ে' : 'Together for a Better Tomorrow'}
+              {isBn ? 'কাঞ্চনা রেনেসাঁ ক্লাব ডিজিটাল প্ল্যাটফর্ম' : 'Kanchana Renaissance Club Official Platform'}
             </p>
           </div>
         </div>
       </div>
 
-      {/* 2. QUICK ACTIONS ROW */}
-      <div className="px-3 sm:px-0">
+      {/* 2. EMERGENCY BLOOD DONOR HUB CALLOUT BANNER */}
+      <div
+        onClick={() => onNavigate('bloodBank')}
+        className="p-3.5 sm:p-4 bg-gradient-to-r from-rose-700 via-rose-800 to-red-950 text-white rounded-3xl shadow-md border border-rose-600/40 flex items-center justify-between cursor-pointer hover:shadow-lg transition mx-1 sm:mx-0 group"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="p-2.5 rounded-2xl bg-white/20 backdrop-blur-xs text-white shrink-0 group-hover:scale-105 transition">
+            <Droplet className="w-5 h-5 fill-white text-white" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="font-black text-sm truncate">{isBn ? 'কাঞ্চনা জরুরি রক্তদান সেবা' : 'Emergency Blood Donors'}</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black uppercase shrink-0">
+                {isBn ? 'জরুরি' : 'Live'}
+              </span>
+            </div>
+            <p className="text-[11px] text-rose-100 truncate mt-0.5">
+              {isBn ? 'কাঞ্চনা ও সাতকানিয়া এলাকার রক্তদাতা খুঁজুন বা রক্তদাতা হিসেবে যুক্ত হোন →' : 'Find blood donors across Satkania & Kanchana instantly →'}
+            </p>
+          </div>
+        </div>
+        <ArrowRight className="w-4 h-4 text-white shrink-0 ml-2" />
+      </div>
+
+      {/* 3. QUICK ACTIONS GRID */}
+      <div className="px-1 sm:px-0">
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-            {isBn ? 'দ্রুত সেবা ও মেনু' : 'Quick Actions'}
+            {isBn ? 'ক্লাব সেবা ও মেনু' : 'Club Services'}
           </h3>
           <button
             onClick={() => onNavigate('more')}
@@ -95,7 +123,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         </div>
 
         <div className="grid grid-cols-4 gap-2">
-          {quickActions.slice(0, 4).map(action => {
+          {quickActions.map(action => {
             const Icon = action.icon;
             return (
               <button
@@ -115,21 +143,21 @@ export const HomePage: React.FC<HomePageProps> = ({
         </div>
       </div>
 
-      {/* 3. UPCOMING EVENT CARD (Matches Prototype Screen 1 & Screen 4) */}
-      {upcomingEvent && (
-        <div className="px-3 sm:px-0">
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-              {isBn ? 'আসন্ন কার্যক্রম / ইভেন্ট' : 'Upcoming Event'}
-            </h3>
-            <button
-              onClick={() => onNavigate('events')}
-              className="text-xs font-semibold text-blue-700 hover:text-blue-900"
-            >
-              {t('viewAll')}
-            </button>
-          </div>
+      {/* 4. UPCOMING EVENT SECTION (Clean Real State) */}
+      <div className="px-1 sm:px-0">
+        <div className="flex items-center justify-between mb-2">
+          <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+            {isBn ? 'আসন্ন অনুষ্ঠান ও কার্যক্রম' : 'Upcoming Event'}
+          </h3>
+          <button
+            onClick={() => onNavigate('events')}
+            className="text-xs font-semibold text-blue-700 hover:text-blue-900"
+          >
+            {t('viewAll')}
+          </button>
+        </div>
 
+        {upcomingEvent ? (
           <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs hover:shadow-md transition">
             <div className="flex gap-3.5 items-start">
               <div className="relative w-20 h-20 rounded-xl overflow-hidden shrink-0 border border-slate-100 bg-slate-800 shadow-xs">
@@ -175,24 +203,49 @@ export const HomePage: React.FC<HomePageProps> = ({
               </div>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* 4. LATEST NOTICE CARD (Matches Prototype Screen 1 & Screen 4) */}
-      {latestNotice && (
-        <div className="px-3 sm:px-0">
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-              {isBn ? 'গুরুত্বপূর্ণ নোটিশ' : 'Latest Notice'}
-            </h3>
-            <button
-              onClick={() => onNavigate('notices')}
-              className="text-xs font-semibold text-blue-700 hover:text-blue-900"
-            >
-              {t('viewAll')}
-            </button>
+        ) : (
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="p-3 rounded-xl bg-blue-50 text-blue-600">
+                <Calendar className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="font-bold text-xs sm:text-sm text-slate-800">
+                  {isBn ? 'বর্তমানে কোনো নির্ধারিত ইভেন্ট নেই' : 'No upcoming events scheduled'}
+                </h4>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  {isBn ? 'নতুন ইভেন্ট ঘোষিত হলে এখানে নোটিফিকেশন পাবেন।' : 'New events will be posted here.'}
+                </p>
+              </div>
+            </div>
+            {isAdminOrDev && (
+              <button
+                onClick={() => onNavigate('admin')}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shrink-0 transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{isBn ? 'ইভেন্ট যোগ' : 'Add'}</span>
+              </button>
+            )}
           </div>
+        )}
+      </div>
 
+      {/* 5. LATEST NOTICE SECTION (Clean Real State) */}
+      <div className="px-1 sm:px-0">
+        <div className="flex items-center justify-between mb-2">
+          <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+            {isBn ? 'জরুরি নোটিশ বোর্ড' : 'Notice Board'}
+          </h3>
+          <button
+            onClick={() => onNavigate('notices')}
+            className="text-xs font-semibold text-blue-700 hover:text-blue-900"
+          >
+            {t('viewAll')}
+          </button>
+        </div>
+
+        {latestNotice ? (
           <div
             onClick={() => onNavigate('notices')}
             className="p-4 bg-gradient-to-r from-amber-50 to-orange-50/60 rounded-2xl border border-amber-200/90 shadow-xs hover:border-amber-300 transition cursor-pointer"
@@ -221,98 +274,66 @@ export const HomePage: React.FC<HomePageProps> = ({
               </span>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* 5. CURRENT COMMITTEE PREVIEW (Matches Prototype Screen 1) */}
-      {currentCommittee && (
-        <div className="px-3 sm:px-0">
-          <div className="flex items-center justify-between mb-2">
-            <div>
-              <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                {isBn ? 'কার্যনির্বাহী কমিটি' : 'Current Committee'}
-              </h3>
-              <span className="text-[11px] text-slate-400 font-medium">{currentCommittee.term}</span>
-            </div>
-            <button
-              onClick={() => onNavigate('committee')}
-              className="text-xs font-semibold text-blue-700 hover:text-blue-900"
-            >
-              {t('viewAll')}
-            </button>
-          </div>
-
-          <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs">
-            <div className="grid grid-cols-3 gap-2 text-center">
-              {currentCommittee.members.slice(0, 3).map(mem => (
-                <div
-                  key={mem.id}
-                  onClick={() => onNavigate('members', mem.memberId)}
-                  className="flex flex-col items-center p-2 rounded-xl hover:bg-slate-50 transition cursor-pointer"
-                >
-                  <div className="w-14 h-14 rounded-full overflow-hidden border-2 border-blue-600/60 shadow-xs mb-1.5">
-                    <img src={mem.avatarUrl} alt={mem.name} className="w-full h-full object-cover" />
-                  </div>
-                  <h5 className="font-bold text-xs text-slate-900 leading-tight truncate max-w-full">
-                    {isBn ? mem.name : mem.nameEn}
-                  </h5>
-                  <span className="text-[10px] font-semibold text-blue-700 mt-0.5">
-                    {isBn ? mem.position : mem.positionEn}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-center">
-              <button
-                onClick={() => onNavigate('committee')}
-                className="text-xs font-bold text-blue-800 hover:text-blue-900 flex items-center gap-1"
-              >
-                <span>{isBn ? 'পূর্ণাঙ্গ কমিটি তালিকা দেখুন' : 'View Full Committee (2026-2027)'}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 6. RECENT ACTIVITIES PHOTO GRID (Matches Prototype Screen 4) */}
-      <div className="px-3 sm:px-0">
-        <div className="flex items-center justify-between mb-2">
-          <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-            {isBn ? 'সাম্প্রতিক কার্যক্রম' : 'Latest Activities'}
-          </h3>
-          <button
-            onClick={() => onNavigate('activities')}
-            className="text-xs font-semibold text-blue-700 hover:text-blue-900"
-          >
-            {t('viewAll')}
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2.5">
-          {activities.slice(0, 2).map(act => (
-            <div
-              key={act.id}
-              onClick={() => onNavigate('activities')}
-              className="bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-xs hover:shadow-md transition cursor-pointer"
-            >
-              <div className="h-28 w-full relative">
-                <img src={act.images[0]} alt="" className="w-full h-full object-cover" />
-                <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-slate-900/80 text-white text-[9px] font-semibold">
-                  {isBn ? act.date : act.dateEn}
-                </span>
+        ) : (
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="p-3 rounded-xl bg-amber-50 text-amber-600">
+                <Clock className="w-5 h-5" />
               </div>
-              <div className="p-2.5">
-                <h5 className="font-bold text-xs text-slate-900 truncate">
-                  {isBn ? act.title : act.titleEn}
-                </h5>
-                <p className="text-[10px] text-slate-500 truncate mt-0.5">
-                  {isBn ? act.location : act.locationEn}
+              <div>
+                <h4 className="font-bold text-xs sm:text-sm text-slate-800">
+                  {isBn ? 'সকল তথ্য আপ-টু-ডেট রয়েছে' : 'All notices are up to date'}
+                </h4>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  {isBn ? 'নতুন কোনো নোটিশ এখন অপেক্ষমাণ নেই।' : 'No new notices published yet.'}
                 </p>
               </div>
             </div>
-          ))}
+            {isAdminOrDev && (
+              <button
+                onClick={() => onNavigate('admin')}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shrink-0 transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{isBn ? 'নোটিশ দিন' : 'Notice'}</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 6. CLUB OVERVIEW & MISSION CARD */}
+      <div className="px-1 sm:px-0">
+        <div className="bg-gradient-to-br from-blue-900 via-indigo-900 to-slate-900 rounded-3xl p-4 sm:p-5 text-white shadow-md border border-blue-800/80">
+          <div className="flex items-center gap-2 mb-2">
+            <BookOpen className="w-4 h-4 text-amber-400" />
+            <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+              {isBn ? 'আমাদের অঙ্গীকার ও পরিচিতি' : 'About KRC'}
+            </span>
+          </div>
+
+          <h3 className="font-bold text-sm sm:text-base text-white leading-snug">
+            {isBn ? 'কাঞ্চনা রেনেসাঁ ক্লাব' : 'Kanchana Renaissance Club'}
+          </h3>
+
+          <p className="text-xs text-blue-100/90 mt-1.5 leading-relaxed">
+            {isBn
+              ? 'চট্টগ্রাম জেলার সাতকানিয়া উপজেলার ঐতিহ্যবাহী কাঞ্চনা এলাকার যুবসমাজ ও গণমানুষের ঐক্য, শিক্ষা, সংস্কৃতি, রক্তদান ও সমাজসেবামূলক কর্মকাণ্ডের অন্যতম মিলনমেলা।'
+              : 'Dedicated community club in Kanchana, Satkania, Chittagong, serving through education, blood donation, culture, and social welfare.'}
+          </p>
+
+          <div className="mt-3.5 pt-3 border-t border-white/10 flex items-center justify-between">
+            <span className="text-[11px] text-blue-200">
+              {isBn ? 'সাতকানিয়া, চট্টগ্রাম' : 'Satkania, Chittagong'}
+            </span>
+            <button
+              onClick={() => onNavigate('about')}
+              className="text-xs font-bold text-amber-400 hover:text-amber-300 flex items-center gap-1"
+            >
+              <span>{isBn ? 'গঠনতন্ত্র ও বিবরণ' : 'Read Constitution'}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

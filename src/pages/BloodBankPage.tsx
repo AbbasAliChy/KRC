@@ -1,0 +1,351 @@
+import React, { useState, useEffect } from 'react';
+import { useLanguage } from '../context/LanguageContext';
+import { useAuth } from '../context/AuthContext';
+import { BloodDonor } from '../types';
+import { dataService } from '../services/dataService';
+import {
+  Heart,
+  Phone,
+  MapPin,
+  Search,
+  Plus,
+  ShieldCheck,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  X,
+  Droplet
+} from 'lucide-react';
+
+const BLOOD_GROUPS = ['সবগুলো', 'A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
+
+export const BloodBankPage: React.FC = () => {
+  const { language } = useLanguage();
+  const { currentUser, hasPermission } = useAuth();
+  const isBn = language === 'bn';
+
+  const [donors, setDonors] = useState<BloodDonor[]>([]);
+  const [selectedGroup, setSelectedGroup] = useState('সবগুলো');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isRegisterModalOpen, setIsRegisterModalOpen] = useState(false);
+  const [successMessage, setSuccessMessage] = useState('');
+
+  // Form states
+  const [name, setName] = useState(currentUser?.fullName || '');
+  const [bloodGroup, setBloodGroup] = useState(currentUser?.bloodGroup || 'B+');
+  const [phone, setPhone] = useState(currentUser?.mobile || '');
+  const [location, setLocation] = useState(currentUser?.address || 'কাঞ্চনা, সাতকানিয়া');
+  const [lastDonated, setLastDonated] = useState('০১ জানুয়ারি, ২০২৬');
+
+  useEffect(() => {
+    // Initial fetch from dataService / Firestore
+    setDonors(dataService.getBloodDonors());
+    dataService.fetchBloodDonors().then(updated => {
+      if (updated && updated.length > 0) setDonors(updated);
+    });
+  }, []);
+
+  const handleRegister = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !phone.trim()) return;
+
+    const newDonor = dataService.registerBloodDonor({
+      name,
+      bloodGroup,
+      phone,
+      location,
+      lastDonated,
+      isAvailable: true,
+      memberId: currentUser?.memberId,
+    });
+
+    setDonors(prev => [newDonor, ...prev]);
+    setIsRegisterModalOpen(false);
+    setSuccessMessage(isBn ? 'রক্তদাতা তালিকায় আপনাকে সফলভাবে যুক্ত করা হয়েছে।' : 'Registered successfully as a blood donor.');
+    setTimeout(() => setSuccessMessage(''), 4000);
+  };
+
+  const handleToggleAvailability = (id: string) => {
+    try {
+      const updated = dataService.toggleDonorAvailability(id, currentUser?.role, currentUser?.id);
+      setDonors(prev => prev.map(d => d.id === id ? updated : d));
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const filteredDonors = donors.filter(donor => {
+    const matchesGroup = selectedGroup === 'সবগুলো' || donor.bloodGroup === selectedGroup;
+    const matchesSearch =
+      donor.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      donor.location.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      donor.phone.includes(searchQuery);
+    return matchesGroup && matchesSearch;
+  });
+
+  return (
+    <div className="space-y-5 pb-20 px-3 sm:px-0 animate-in fade-in duration-150">
+      {/* Top Banner */}
+      <div className="bg-gradient-to-r from-rose-900 via-rose-800 to-red-950 text-white p-5 rounded-3xl shadow-md border border-rose-700/50 space-y-2">
+        <div className="flex items-center justify-between">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white text-rose-950 text-[10px] font-black uppercase tracking-wider shadow-xs">
+            <Droplet className="w-3.5 h-3.5 text-rose-600 fill-rose-600" />
+            <span>{isBn ? 'কাঞ্চনা ব্লাড ব্যাংক ও জরুরি সেবা' : 'Emergency Blood Network'}</span>
+          </div>
+          <span className="text-[11px] text-rose-200 font-mono bg-rose-950/40 px-2 py-0.5 rounded-full">
+            {donors.filter(d => d.isAvailable).length} {isBn ? 'জন প্রস্তুত' : 'Ready'}
+          </span>
+        </div>
+
+        <h2 className="text-xl font-black text-white tracking-tight">
+          {isBn ? 'জরুরি রক্তদাতা ডিরেক্টরি' : 'Emergency Blood Donors'}
+        </h2>
+        <p className="text-xs text-rose-100 leading-relaxed">
+          {isBn
+            ? 'কাঞ্চনা, রসুলপুর, দেওয়ানহাট ও পার্শ্ববর্তী সাতকানিয়া এলাকার জরুরি মুমূর্ষু রোগীর প্রয়োজনে সরাসরি রক্তদাতার সাথে যোগাযোগ করুন।'
+            : 'Find voluntary blood donors instantly in Kanchana and surrounding areas.'}
+        </p>
+
+        <div className="pt-1 flex flex-wrap gap-2">
+          <button
+            onClick={() => setIsRegisterModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-900 font-bold text-xs shadow-md transition cursor-pointer"
+          >
+            <Plus className="w-4 h-4 text-rose-700" />
+            <span>{isBn ? 'আমি রক্তদান করতে চাই (নিবন্ধন)' : 'Join as Blood Donor'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Success Notification */}
+      {successMessage && (
+        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span className="font-semibold">{successMessage}</span>
+        </div>
+      )}
+
+      {/* Blood Group Filter Badges */}
+      <div className="space-y-1.5">
+        <span className="text-xs font-bold text-slate-500 block">
+          {isBn ? 'রক্তের গ্রুপ নির্বাচন করুন:' : 'Filter by Blood Group:'}
+        </span>
+        <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+          {BLOOD_GROUPS.map(group => (
+            <button
+              key={group}
+              onClick={() => setSelectedGroup(group)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-black shrink-0 transition cursor-pointer shadow-2xs ${
+                selectedGroup === group
+                  ? 'bg-rose-700 text-white shadow-xs'
+                  : 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200'
+              }`}
+            >
+              {group}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Search Bar */}
+      <div className="relative">
+        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+          <Search className="w-4 h-4" />
+        </div>
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={e => setSearchQuery(e.target.value)}
+          placeholder={isBn ? 'নাম, এলাকা (যেমন: রসুলপুর) বা নম্বর দিয়ে খুঁজুন...' : 'Search by donor name, area, or phone...'}
+          className="w-full pl-9 pr-3 py-2.5 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 focus:outline-hidden shadow-2xs"
+        />
+      </div>
+
+      {/* Donors Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {filteredDonors.map(donor => (
+          <div
+            key={donor.id}
+            className={`p-4 rounded-2xl border transition shadow-xs bg-white ${
+              donor.isAvailable ? 'border-rose-200/90 hover:border-rose-400' : 'border-slate-200 opacity-75'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className={`w-11 h-11 rounded-2xl flex items-center justify-center font-black text-sm shrink-0 shadow-xs ${
+                  donor.isAvailable ? 'bg-rose-600 text-white' : 'bg-slate-200 text-slate-600'
+                }`}>
+                  {donor.bloodGroup}
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-bold text-slate-900 text-sm truncate">{donor.name}</h3>
+                  <div className="flex items-center gap-1 text-[11px] text-slate-500 mt-0.5">
+                    <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                    <span className="truncate">{donor.location}</span>
+                  </div>
+                </div>
+              </div>
+
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                donor.isAvailable
+                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                  : 'bg-slate-100 text-slate-600'
+              }`}>
+                {donor.isAvailable ? (isBn ? 'প্রস্তুত' : 'Available') : (isBn ? 'সম্প্রতি দান করেছেন' : 'Unavailable')}
+              </span>
+            </div>
+
+            <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+              <span className="text-[10px] text-slate-400">
+                {donor.lastDonated ? (isBn ? `শেষ দান: ${donor.lastDonated}` : `Last: ${donor.lastDonated}`) : ''}
+              </span>
+
+              <div className="flex items-center gap-2">
+                {/* Direct Call Button */}
+                <a
+                  href={`tel:${donor.phone}`}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition"
+                >
+                  <Phone className="w-3 h-3" />
+                  <span>{isBn ? 'কল করুন' : 'Call'}</span>
+                </a>
+
+                {/* Toggle status if admin or self */}
+                {hasPermission(['super_admin', 'admin']) && (
+                  <button
+                    onClick={() => handleToggleAvailability(donor.id)}
+                    className="p-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 text-[10px] cursor-pointer"
+                    title={isBn ? 'স্ট্যাটাস পরিবর্তন' : 'Toggle status'}
+                  >
+                    🔄
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        ))}
+
+        {filteredDonors.length === 0 && (
+          <div className="col-span-full py-12 text-center text-slate-400 space-y-2">
+            <Droplet className="w-10 h-10 mx-auto text-slate-300" />
+            <p className="text-xs font-semibold">
+              {isBn ? 'এই গ্রুপে কোনো রক্তদাতা পাওয়া যায়নি।' : 'No blood donors found for this filter.'}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Register Modal */}
+      {isRegisterModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="w-full max-w-md bg-white rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 rounded-xl bg-rose-100 text-rose-700">
+                  <Droplet className="w-4 h-4" />
+                </div>
+                <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                  {isBn ? 'স্বেচ্ছায় রক্তদাতা হিসেবে নিবন্ধন' : 'Register as Blood Donor'}
+                </h3>
+              </div>
+              <button
+                onClick={() => setIsRegisterModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRegister} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  {isBn ? 'পূর্ণ নাম' : 'Full Name'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  onChange={e => setName(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 focus:outline-hidden"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    {isBn ? 'রক্তের গ্রুপ' : 'Blood Group'}
+                  </label>
+                  <select
+                    value={bloodGroup}
+                    onChange={e => setBloodGroup(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl font-bold text-rose-700"
+                  >
+                    {['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'].map(g => (
+                      <option key={g} value={g}>{g}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    {isBn ? 'মোবাইল নম্বর' : 'Mobile Phone'}
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={phone}
+                    onChange={e => setPhone(e.target.value)}
+                    placeholder="018xx-xxxxxx"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 focus:outline-hidden"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  {isBn ? 'গ্রাম / এলাকা (কাঞ্চনা ও সাতকানিয়া)' : 'Village / Location'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={location}
+                  onChange={e => setLocation(e.target.value)}
+                  placeholder="যেমন: রসুলপুর, কাঞ্চনা"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 focus:outline-hidden"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  {isBn ? 'সর্বশেষ রক্তদানের তারিখ' : 'Last Donation Date'}
+                </label>
+                <input
+                  type="text"
+                  value={lastDonated}
+                  onChange={e => setLastDonated(e.target.value)}
+                  placeholder="যেমন: জানুয়ারি, ২০২৬"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 focus:outline-hidden"
+                />
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsRegisterModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 font-semibold cursor-pointer"
+                >
+                  {isBn ? 'বাতিল' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-bold shadow-md cursor-pointer"
+                >
+                  {isBn ? 'নিবন্ধন নিশ্চিত করুন' : 'Confirm Registration'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

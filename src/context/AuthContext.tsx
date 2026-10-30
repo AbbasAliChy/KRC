@@ -1,14 +1,18 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { UserProfile, UserRole } from '../types';
 import { dataService } from '../services/dataService';
-import { isSupabaseConfigured, supabase } from '../services/supabaseClient';
+import { auth, signInWithGoogle, logOutFirebase } from '../lib/firebase';
+import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 
 interface AuthContextType {
   currentUser: UserProfile | null;
   currentRole: UserRole;
   isAuthenticated: boolean;
+  isFirebaseAuthenticated: boolean;
   isDemoMode: boolean;
+  firebaseUser: FirebaseUser | null;
   login: (identifier: string, password?: string) => Promise<{ success: boolean; error?: string }>;
+  loginWithGoogle: () => Promise<{ success: boolean; error?: string }>;
   loginAsDemoUser: (role: UserRole) => void;
   register: (data: {
     fullName: string;
@@ -30,117 +34,107 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const CURRENT_USER_KEY = 'krc_current_user_id';
+const SUPER_ADMIN_EMAIL = 'abbasalictg01815@gmail.com';
 
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const isDemoMode = !isSupabaseConfigured();
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
 
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
-    // If not in demo mode, session must be resolved from Supabase
-    if (!isDemoMode) {
-      return null;
-    }
-
     const savedId = localStorage.getItem(CURRENT_USER_KEY);
     if (savedId) {
       const user = dataService.getMemberById(savedId);
       if (user) return user;
     }
-    // Default demo user: Secretary (CRK-001) or first member
-    const defaultMember = dataService.getMemberById('CRK-001') || dataService.getMembersSync()[0];
-    return defaultMember || null;
+    // New visitors enter as guests (unauthenticated)
+    return null;
   });
 
-  // Listen to Supabase auth changes when running in production
+  // Listen to Firebase Auth state
   useEffect(() => {
-    if (isDemoMode || !supabase) return;
+    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseUser(fbUser);
+      if (fbUser && fbUser.email) {
+        const isMasterAdmin = fbUser.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+        const members = dataService.getMembersSync();
+        const existing = members.find(m => m.email.toLowerCase() === fbUser.email!.toLowerCase());
 
-    // Check existing active Supabase session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) {
-        fetchSupabaseProfile(session.user.id);
+        if (existing) {
+          if (isMasterAdmin) {
+            existing.role = 'super_admin';
+            existing.status = 'Active';
+            existing.designation = 'সিস্টেম ডেভেলপার ও সুপার অ্যাডমিন';
+            existing.designationEn = 'System Developer & Super Admin';
+            dataService.updateMemberProfile({
+              id: existing.id,
+              role: 'super_admin',
+              status: 'Active',
+              designation: existing.designation,
+              designationEn: existing.designationEn,
+            });
+          }
+          setCurrentUser(existing);
+          localStorage.setItem(CURRENT_USER_KEY, existing.id);
+        } else {
+          // Auto-create profile for authenticated Firebase user
+          const newProfile = dataService.registerMember({
+            fullName: isMasterAdmin ? (fbUser.displayName || 'ইঞ্জিনিয়ার আব্বাস আলী') : (fbUser.displayName || 'কাঞ্চনা ক্লাব সদস্য'),
+            fullNameEn: isMasterAdmin ? (fbUser.displayName || 'Engr. Abbas Ali') : (fbUser.displayName || 'KRC Member'),
+            email: fbUser.email,
+            mobile: fbUser.phoneNumber || '01815-000000',
+            address: 'কাঞ্চনা, সাতকানিয়া, চট্টগ্রাম',
+            addressEn: 'Kanchana, Satkania, Chittagong',
+            avatarUrl: fbUser.photoURL || undefined,
+            proposedMemberId: isMasterAdmin ? 'KRC-DEV-001' : undefined,
+          });
+
+          if (isMasterAdmin) {
+            newProfile.role = 'super_admin';
+            newProfile.status = 'Active';
+            newProfile.designation = 'সিস্টেম ডেভেলপার ও সুপার অ্যাডমিন';
+            newProfile.designationEn = 'System Developer & Super Admin';
+            dataService.updateMemberProfile({
+              id: newProfile.id,
+              role: 'super_admin',
+              status: 'Active',
+              designation: newProfile.designation,
+              designationEn: newProfile.designationEn,
+            });
+          }
+
+          setCurrentUser(newProfile);
+          localStorage.setItem(CURRENT_USER_KEY, newProfile.id);
+        }
       }
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) {
-        fetchSupabaseProfile(session.user.id);
-      } else {
-        setCurrentUser(null);
-      }
-    });
-
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, [isDemoMode]);
-
-  const fetchSupabaseProfile = async (userId: string) => {
-    if (!supabase) return;
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', userId)
-      .single();
-
-    if (error || !data) {
-      console.error('Failed to fetch profile:', error);
-      return;
-    }
-
-    const profile: UserProfile = {
-      id: data.id,
-      memberId: data.member_id,
-      fullName: data.full_name,
-      fullNameEn: data.full_name_en || data.full_name,
-      email: data.email,
-      mobile: data.mobile,
-      role: data.role,
-      status: data.status,
-      avatarUrl: data.avatar_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=400&h=400&q=80',
-      address: data.address || '',
-      addressEn: data.address_en || '',
-      dateOfBirth: data.date_of_birth,
-      bloodGroup: data.blood_group,
-      occupation: data.occupation,
-      joinedDate: data.joined_date || '',
-      joinedDateEn: data.joined_date || '',
-      designation: data.designation,
-      designationEn: data.designation_en,
-    };
-
-    setCurrentUser(profile);
-  };
+    return () => unsubscribe();
+  }, []);
 
   const currentRole: UserRole = currentUser ? currentUser.role : 'guest';
 
-  const login = async (identifier: string, password?: string): Promise<{ success: boolean; error?: string }> => {
-    const cleanId = identifier.trim();
-
-    // Production flow: Authenticate with Supabase Auth
-    if (!isDemoMode && supabase) {
-      if (!password) {
-        return { success: false, error: 'পাসওয়ার্ড প্রদান করুন।' };
-      }
-
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: cleanId,
-        password: password,
-      });
-
-      if (error) {
-        return {
-          success: false,
-          error: error.message || 'লগইন ব্যর্থ হয়েছে। ইমেইল ও পাসওয়ার্ড যাচাই করুন।',
-        };
-      }
-
-      if (data.user) {
-        await fetchSupabaseProfile(data.user.id);
+  const loginWithGoogle = async (): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const fbUser = await signInWithGoogle();
+      if (!fbUser) {
+        return { success: false, error: 'গুগল সাইন-ইন বাতিল করা হয়েছে।' };
       }
       return { success: true };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'গুগল সাইন-ইন ব্যর্থ হয়েছে';
+      return { success: false, error: msg };
+    }
+  };
+
+  const login = async (identifier: string, _password?: string): Promise<{ success: boolean; error?: string }> => {
+    const cleanId = identifier.trim();
+
+    if (!cleanId) {
+      return {
+        success: false,
+        error: 'অনুগ্রহ করে সদস্য আইডি, ইমেইল বা মোবাইল নম্বর দিন।',
+      };
     }
 
-    // Demo Mode Flow
     const members = dataService.getMembersSync();
     const found = members.find(
       m => m.memberId.toLowerCase() === cleanId.toLowerCase() ||
@@ -151,7 +145,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (!found) {
       return {
         success: false,
-        error: 'সদস্য আইডি, ইমেইল বা মোবাইল নম্বরটি পাওয়া যায়নি। অনুগ্রহ করে পুনরায় চেষ্টা করুন।',
+        error: 'সদস্য আইডি, ইমেইল বা মোবাইল নম্বরটি পাওয়া যায়নি। যেমন: "CRK-001" অথবা গুগল লগইন ব্যবহার করুন।',
       };
     }
 
@@ -160,17 +154,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return { success: true };
   };
 
-  /**
-   * CRITICAL SECURITY:
-   * Demo role switching is restricted STRICTLY to Demo Mode.
-   * In production mode, this function is forbidden to prevent privilege escalation.
-   */
   const loginAsDemoUser = (role: UserRole) => {
-    if (!isDemoMode) {
-      console.warn('Security Alert: Demo role switching is strictly forbidden in production mode.');
-      throw new Error('Security Notice: Demo role switching is disabled in production mode. Real roles are enforced by database authorization.');
-    }
-
     const members = dataService.getMembersSync();
     let target = members.find(m => m.role === role);
 
@@ -199,68 +183,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     proposedMemberId?: string;
     password?: string;
   }): Promise<UserProfile> => {
-    // Production registration via Supabase
-    if (!isDemoMode && supabase) {
-      const { data: authData, error: authErr } = await supabase.auth.signUp({
-        email: data.email,
-        password: data.password || 'TemporaryPassword123!',
-      });
-
-      if (authErr) {
-        throw new Error(authErr.message);
-      }
-
-      if (!authData.user) {
-        throw new Error('Registration failed to create user.');
-      }
-
-      const generatedId = data.proposedMemberId || `CRK-${Math.floor(100 + Math.random() * 900)}`;
-
-      // Insert profile with strictly 'Pending' status and 'guest'/'member' base role
-      const { data: profileData, error: profErr } = await supabase
-        .from('profiles')
-        .insert({
-          id: authData.user.id,
-          member_id: generatedId,
-          full_name: data.fullName,
-          full_name_en: data.fullNameEn,
-          mobile: data.mobile,
-          email: data.email,
-          address: data.address,
-          address_en: data.addressEn,
-          date_of_birth: data.dateOfBirth,
-          avatar_url: data.avatarUrl,
-          role: 'guest',
-          status: 'Pending', // Strictly pending!
-        })
-        .select()
-        .single();
-
-      if (profErr) {
-        throw new Error(`Failed to create member record: ${profErr.message}`);
-      }
-
-      const newProfile: UserProfile = {
-        id: profileData.id,
-        memberId: profileData.member_id,
-        fullName: profileData.full_name,
-        fullNameEn: profileData.full_name_en,
-        mobile: profileData.mobile,
-        email: profileData.email,
-        address: profileData.address,
-        addressEn: profileData.address_en,
-        role: 'guest',
-        status: 'Pending',
-        avatarUrl: profileData.avatar_url,
-        joinedDate: 'আজ, ২০২৬',
-        joinedDateEn: 'Today, 2026',
-      };
-
-      setCurrentUser(newProfile);
-      return newProfile;
-    }
-
-    // Demo Mode Registration
     const newMember = dataService.registerMember(data);
     setCurrentUser(newMember);
     localStorage.setItem(CURRENT_USER_KEY, newMember.id);
@@ -268,9 +190,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const logout = async () => {
-    if (!isDemoMode && supabase) {
-      await supabase.auth.signOut();
-    }
+    await logOutFirebase();
     setCurrentUser(null);
     localStorage.removeItem(CURRENT_USER_KEY);
   };
@@ -278,7 +198,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const updateCurrentUserProfile = (data: Partial<UserProfile>) => {
     if (!currentUser) return;
     try {
-      // Pass the actor role and id to enforce authorization in dataService
       const updated = dataService.updateMemberProfile(
         { id: currentUser.id, ...data },
         currentUser.role,
@@ -288,8 +207,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         setCurrentUser(updated);
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Update failed';
-      alert(msg);
+      console.error('Update failed:', err);
     }
   };
 
@@ -297,7 +215,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (!currentUser) {
       return allowedRoles.includes('guest');
     }
-    // Only active members can exercise role privileges
     if (currentUser.status !== 'Active' && !allowedRoles.includes('guest')) {
       return false;
     }
@@ -316,8 +233,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         currentUser,
         currentRole,
         isAuthenticated: Boolean(currentUser),
-        isDemoMode,
+        isFirebaseAuthenticated: Boolean(firebaseUser),
+        isDemoMode: !firebaseUser,
+        firebaseUser,
         login,
+        loginWithGoogle,
         loginAsDemoUser,
         register,
         logout,

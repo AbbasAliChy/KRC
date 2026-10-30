@@ -2,16 +2,18 @@ import React, { useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { ClubLogo } from '../components/common/ClubLogo';
-import { Shield, Clock, CheckCircle2, User, ArrowRight, UserCheck } from 'lucide-react';
+import { Shield, Clock, CheckCircle2, User, ArrowRight, UserCheck, ArrowLeft, Home } from 'lucide-react';
 
 interface RegisterPageProps {
   onSuccessNavigate: (screen: string) => void;
   onNavigateLogin: () => void;
+  onNavigateHome?: () => void;
 }
 
 export const RegisterPage: React.FC<RegisterPageProps> = ({
   onSuccessNavigate,
   onNavigateLogin,
+  onNavigateHome,
 }) => {
   const { language } = useLanguage();
   const { register } = useAuth();
@@ -84,6 +86,30 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-center px-4 py-8 max-w-md mx-auto">
+      {/* Top Navigation Bar: Back to Login / Home */}
+      <div className="mb-3 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={onNavigateLogin}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-700 hover:text-blue-700 hover:border-blue-300 text-xs font-bold transition shadow-2xs cursor-pointer"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>{isBn ? 'লগইনে ফিরুন' : 'Back to Login'}</span>
+        </button>
+
+        {onNavigateHome && (
+          <button
+            type="button"
+            onClick={onNavigateHome}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-600 hover:text-blue-700 text-xs font-bold transition shadow-2xs cursor-pointer"
+            title={isBn ? 'হোম পেজ' : 'Home'}
+          >
+            <Home className="w-3.5 h-3.5 text-blue-600" />
+            <span>{isBn ? 'হোমে ফিরুন' : 'Home'}</span>
+          </button>
+        )}
+      </div>
+
       {/* Workflow Progress Breadcrumb */}
       <div className="mb-4 bg-white p-3 rounded-2xl border border-slate-100 shadow-xs flex items-center justify-between text-[11px] font-bold text-slate-400">
         <span className={step >= 1 ? 'text-blue-700' : ''}>1. Registration</span>

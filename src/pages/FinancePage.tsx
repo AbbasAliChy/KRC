@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { FinancialSummary, FinancialTransaction } from '../types';
+import { dataService } from '../services/dataService';
 import { AddTransactionModal } from '../components/forms/AddTransactionModal';
 import {
   CircleDollarSign,
@@ -28,7 +29,7 @@ export const FinancePage: React.FC<FinancePageProps> = ({
   onAddTransaction,
 }) => {
   const { language } = useLanguage();
-  const { hasPermission, loginAsDemoUser, isDemoMode } = useAuth();
+  const { hasPermission, loginAsDemoUser, isDemoMode, currentRole } = useAuth();
   const isBn = language === 'bn';
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -94,13 +95,32 @@ export const FinancePage: React.FC<FinancePageProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={() => setIsAddModalOpen(true)}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold transition shadow-xs cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>{isBn ? 'নতুন এন্ট্রি' : 'Add Entry'}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              const csv = dataService.exportTransactionsToCSV(currentRole);
+              const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `krc_finance_${new Date().toISOString().slice(0, 10)}.csv`;
+              a.click();
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-bold transition shadow-2xs cursor-pointer"
+            title={isBn ? 'এক্সেল বা সিএসভি ডাউনলোড' : 'Download Excel/CSV'}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+            <span className="hidden sm:inline">{isBn ? 'এক্সেল ডাউনলোড' : 'Export CSV'}</span>
+          </button>
+
+          <button
+            onClick={() => setIsAddModalOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold transition shadow-xs cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{isBn ? 'নতুন এন্ট্রি' : 'Add Entry'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Month Selector Dropdown (Matches Prototype Screen 13) */}
