@@ -79,7 +79,16 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
         setStep(3);
       } catch (err: unknown) {
         setStep(1);
-        setError(err instanceof Error ? err.message : 'Registration failed');
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('email-already-in-use')) {
+          setError(isBn ? 'এই ইমেইলটি ইতিমধ্যে ব্যবহার করা হয়েছে। অনুগ্রহ করে লগইন করুন।' : 'This email is already registered. Please sign in.');
+        } else if (msg.includes('weak-password')) {
+          setError(isBn ? 'পাসওয়ার্ডটি দুর্বল। কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড ব্যবহার করুন।' : 'Password is too weak. Please use at least 6 characters.');
+        } else if (msg.includes('invalid-email')) {
+          setError(isBn ? 'ইমেইল ফরম্যাট সঠিক নয়।' : 'Invalid email address.');
+        } else {
+          setError(msg || (isBn ? 'নিবন্ধন ব্যর্থ হয়েছে।' : 'Registration failed.'));
+        }
       }
     }, 1200);
   };

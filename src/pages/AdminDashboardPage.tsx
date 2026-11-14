@@ -107,12 +107,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </p>
         </div>
         <div className="p-3 bg-blue-50 rounded-2xl border border-blue-200 text-xs text-blue-900 space-y-2">
-          <p className="font-semibold">{isBn ? 'কুইক অ্যাক্সেস (পরীক্ষা ও পরিচালনার জন্য):' : 'Quick Access Testing:'}</p>
+          <p className="font-semibold">{isBn ? 'অথেনটিকেশন ও অ্যাক্সেস:' : 'Authentication & Access:'}</p>
+          <button
+            onClick={() => onNavigate('login')}
+            className="w-full py-2 bg-blue-700 hover:bg-blue-800 text-white font-bold rounded-xl transition cursor-pointer shadow-xs"
+          >
+            {isBn ? 'লগইন পেজে যান' : 'Go to Login Page'}
+          </button>
           <button
             onClick={() => loginAsDemoUser('super_admin')}
-            className="w-full py-2 bg-purple-700 hover:bg-purple-800 text-white font-bold rounded-xl transition cursor-pointer shadow-xs"
+            className="w-full py-1.5 bg-purple-100 hover:bg-purple-200 text-purple-900 font-semibold rounded-xl transition cursor-pointer text-[11px]"
           >
-            👑 {isBn ? 'সভাপতি (Super Admin) হিসেবে প্রবেশ করুন' : 'Enter as Super Admin'}
+            ⚡ {isBn ? 'ডেভেলপার ও সুপার অ্যাডমিন প্রিভিউ' : 'Developer & Super Admin Preview'}
           </button>
         </div>
       </div>

@@ -176,73 +176,73 @@ function MainAppContent() {
   };
 
   // Workflow Handlers
-  const handleApproveMember = (id: string) => {
+  const handleApproveMember = async (id: string) => {
     try {
-      dataService.updateMemberStatus(id, 'Active', currentRole, currentUser?.id);
-      refreshData();
+      await dataService.updateMemberStatus(id, 'Active', currentRole, currentUser?.id);
+      await refreshData();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'সদস্য অনুমোদন ব্যর্থ হয়েছে।');
     }
   };
 
-  const handleRejectMember = (id: string) => {
+  const handleRejectMember = async (id: string) => {
     try {
-      dataService.updateMemberStatus(id, 'Rejected', currentRole, currentUser?.id);
-      refreshData();
+      await dataService.updateMemberStatus(id, 'Rejected', currentRole, currentUser?.id);
+      await refreshData();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'প্রত্যাখ্যান ব্যর্থ হয়েছে।');
     }
   };
 
-  const handleCreateNotice = (noticeData: Omit<Notice, 'id'>) => {
+  const handleCreateNotice = async (noticeData: Omit<Notice, 'id'>) => {
     try {
-      dataService.createNotice(noticeData, currentRole);
-      refreshData();
+      await dataService.createNotice(noticeData, currentRole);
+      await refreshData();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'নোটিশ তৈরি ব্যর্থ হয়েছে।');
     }
   };
 
-  const handleDeleteNotice = (id: string) => {
+  const handleDeleteNotice = async (id: string) => {
     try {
-      dataService.deleteNotice(id, currentRole);
-      refreshData();
+      await dataService.deleteNotice(id, currentRole);
+      await refreshData();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'নোটিশ মোছা ব্যর্থ হয়েছে।');
     }
   };
 
-  const handleTogglePinNotice = (id: string) => {
+  const handleTogglePinNotice = async (id: string) => {
     try {
-      dataService.togglePinNotice(id, currentRole);
-      refreshData();
+      await dataService.togglePinNotice(id, currentRole);
+      await refreshData();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'পিন পরিবর্তন ব্যর্থ হয়েছে।');
     }
   };
 
-  const handleCreateEvent = (eventData: Omit<ClubEvent, 'id' | 'participantsCount'>) => {
+  const handleCreateEvent = async (eventData: Omit<ClubEvent, 'id' | 'participantsCount'>) => {
     try {
-      dataService.createEvent(eventData, currentRole);
-      refreshData();
+      await dataService.createEvent(eventData, currentRole);
+      await refreshData();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'ইভেন্ট তৈরি ব্যর্থ হয়েছে।');
     }
   };
 
-  const handleToggleRSVP = (eventId: string) => {
+  const handleToggleRSVP = async (eventId: string) => {
     try {
-      dataService.toggleEventRSVP(eventId);
-      refreshData();
+      await dataService.toggleEventRSVP(eventId);
+      await refreshData();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'RSVP ব্যর্থ হয়েছে।');
     }
   };
 
-  const handleAddTransaction = (txData: Omit<FinancialTransaction, 'id'>) => {
+  const handleAddTransaction = async (txData: Omit<FinancialTransaction, 'id'>) => {
     try {
-      dataService.addTransaction(txData, currentRole);
-      refreshData();
+      await dataService.addTransaction(txData, currentRole);
+      await refreshData();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'লেনদেন এন্ট্রি ব্যর্থ হয়েছে।');
     }
@@ -284,11 +284,11 @@ function MainAppContent() {
     }
   };
 
-  const handleUpdateMemberProfile = (updated: Partial<UserProfile>) => {
+  const handleUpdateMemberProfile = async (updated: Partial<UserProfile>) => {
     if (selectedParam) {
       try {
-        dataService.updateMemberProfile({ id: selectedParam, ...updated }, currentRole, currentUser?.id);
-        refreshData();
+        await dataService.updateMemberProfile({ id: selectedParam, ...updated }, currentRole, currentUser?.id);
+        await refreshData();
       } catch (err: unknown) {
         alert(err instanceof Error ? err.message : 'প্রোফাইল আপডেট ব্যর্থ হয়েছে।');
       }

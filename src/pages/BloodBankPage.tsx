@@ -45,32 +45,36 @@ export const BloodBankPage: React.FC = () => {
     });
   }, []);
 
-  const handleRegister = (e: React.FormEvent) => {
+  const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !phone.trim()) return;
 
-    const newDonor = dataService.registerBloodDonor({
-      name,
-      bloodGroup,
-      phone,
-      location,
-      lastDonated,
-      isAvailable: true,
-      memberId: currentUser?.memberId,
-    });
+    try {
+      const newDonor = await dataService.registerBloodDonor({
+        name,
+        bloodGroup,
+        phone,
+        location,
+        lastDonated,
+        isAvailable: true,
+        memberId: currentUser?.memberId,
+      });
 
-    setDonors(prev => [newDonor, ...prev]);
-    setIsRegisterModalOpen(false);
-    setSuccessMessage(isBn ? 'রক্তদাতা তালিকায় আপনাকে সফলভাবে যুক্ত করা হয়েছে।' : 'Registered successfully as a blood donor.');
-    setTimeout(() => setSuccessMessage(''), 4000);
+      setDonors(prev => [newDonor, ...prev.filter(d => d.id !== newDonor.id)]);
+      setIsRegisterModalOpen(false);
+      setSuccessMessage(isBn ? 'রক্তদাতা তালিকায় আপনাকে সফলভাবে যুক্ত করা হয়েছে।' : 'Registered successfully as a blood donor.');
+      setTimeout(() => setSuccessMessage(''), 4000);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'রক্তদাতা নিবন্ধন ব্যর্থ হয়েছে।');
+    }
   };
 
-  const handleToggleAvailability = (id: string) => {
+  const handleToggleAvailability = async (id: string) => {
     try {
-      const updated = dataService.toggleDonorAvailability(id, currentUser?.role, currentUser?.id);
+      const updated = await dataService.toggleDonorAvailability(id, currentUser?.role, currentUser?.id);
       setDonors(prev => prev.map(d => d.id === id ? updated : d));
-    } catch (e) {
-      console.error(e);
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : 'স্ট্যাটাস পরিবর্তন ব্যর্থ হয়েছে।');
     }
   };
 

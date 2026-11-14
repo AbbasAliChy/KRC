@@ -17,8 +17,22 @@ service cloud.firestore {
     }
     function isAdmin() {
       return isSignedIn() && (
-        (request.auth.token.email == 'abbasalictg01815@gmail.com' && request.auth.token.email_verified == true) ||
+        request.auth.token.email == 'abbasalictg01815@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+    function isTreasurer() {
+      return isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in ['treasurer', 'admin', 'super_admin']
+      );
+    }
+    function isSecretary() {
+      return isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in ['secretary', 'admin', 'super_admin']
       );
     }
 
@@ -33,36 +47,45 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Admins collection
+    // Admins collection (Bootstrap authorization)
     match /admins/{adminId} {
       allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow write: if isAdmin() || (isSignedIn() && request.auth.token.email == 'abbasalictg01815@gmail.com');
     }
 
     // Members collection
     match /members/{memberId} {
       allow read: if true;
       allow create: if isSignedIn() && isValidId(memberId) && (request.auth.uid == memberId || isAdmin());
-      allow update: if isSignedIn() && isValidId(memberId) && (request.auth.uid == memberId || isAdmin());
+      // Ordinary members cannot modify their own role, status, or memberId
+      allow update: if isSignedIn() && isValidId(memberId) && (
+        isAdmin() ||
+        (
+          request.auth.uid == memberId &&
+          incoming().role == existing().role &&
+          incoming().status == existing().status &&
+          incoming().memberId == existing().memberId
+        )
+      );
       allow delete: if isAdmin();
     }
 
     // Notices collection
     match /notices/{noticeId} {
       allow read: if true;
-      allow create, update, delete: if isAdmin() && isValidId(noticeId);
+      allow create, update, delete: if isSecretary() && isValidId(noticeId);
     }
 
     // Events collection
     match /events/{eventId} {
       allow read: if true;
-      allow create, update, delete: if isAdmin() && isValidId(eventId);
+      allow create, update, delete: if isSecretary() && isValidId(eventId);
     }
 
-    // Financial Transactions
+    // Financial Transactions (Treasurer & Admin only)
     match /transactions/{transactionId} {
-      allow read: if isSignedIn();
-      allow create, update, delete: if isAdmin() && isValidId(transactionId);
+      allow read: if isTreasurer();
+      allow create, update, delete: if isTreasurer() && isValidId(transactionId);
     }
 
     // Blood Donors Directory
