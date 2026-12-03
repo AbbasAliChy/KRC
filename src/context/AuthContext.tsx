@@ -7,8 +7,10 @@ import {
   signInWithEmail,
   registerWithEmail,
   resetPassword,
+  changePasswordWithReauth,
   logOutFirebase,
   ensureAdminRecord,
+  getFriendlyErrorMessage,
 } from '../lib/firebase';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 
@@ -17,12 +19,12 @@ interface AuthContextType {
   currentRole: UserRole;
   isAuthenticated: boolean;
   isFirebaseAuthenticated: boolean;
-  isDemoMode: boolean;
+  isAuthLoading: boolean;
   firebaseUser: FirebaseUser | null;
   login: (identifier: string, password?: string) => Promise<{ success: boolean; error?: string }>;
   loginWithGoogle: () => Promise<{ success: boolean; error?: string }>;
   sendPasswordReset: (email: string) => Promise<{ success: boolean; error?: string }>;
-  loginAsDemoUser: (role: UserRole) => void;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
   register: (data: {
     fullName: string;
     fullNameEn: string;
@@ -42,100 +44,77 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const CURRENT_USER_KEY = 'krc_current_user_id';
 const SUPER_ADMIN_EMAIL = 'abbasalictg01815@gmail.com';
 
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
 
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
-    const savedId = localStorage.getItem(CURRENT_USER_KEY);
-    if (savedId) {
-      const user = dataService.getMemberById(savedId);
-      if (user) return user;
-    }
-    return null;
-  });
-
-  // Listen to Firebase Auth state for real session management
+  // Listen strictly to Firebase Auth state for real session management (never trust localStorage alone)
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       setFirebaseUser(fbUser);
 
       if (fbUser && fbUser.email) {
-        const isMasterAdmin = fbUser.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+        const isMasterAdmin =
+          fbUser.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase() &&
+          fbUser.emailVerified === true;
 
-        // 1. If super admin, ensure /admins/{uid} doc exists for Firestore rules
-        if (isMasterAdmin) {
-          await ensureAdminRecord(fbUser.uid, fbUser.email);
-        }
-
-        // 2. Look up member profile by UID or email
-        let existing: UserProfile | undefined =
-          dataService.getMemberById(fbUser.uid) || dataService.getMemberByEmail(fbUser.email);
-        if (!existing) {
-          existing = (await dataService.fetchMemberFromCloud(fbUser.uid)) || undefined;
-        }
-
-        if (existing) {
+        try {
           if (isMasterAdmin) {
-            existing.role = 'super_admin';
-            existing.status = 'Active';
-            existing.designation = 'সিস্টেম ডেভেলপার ও সুপার অ্যাডমিন';
-            existing.designationEn = 'System Developer & Super Admin';
-            await dataService.updateMemberProfile({
-              id: existing.id,
-              role: 'super_admin',
-              status: 'Active',
-              designation: existing.designation,
-              designationEn: existing.designationEn,
-            });
-          }
-          setCurrentUser(existing);
-          localStorage.setItem(CURRENT_USER_KEY, existing.id);
-        } else {
-          // Auto-create cloud-backed profile for newly authenticated Firebase user
-          const newProfile = await dataService.registerMember({
-            id: fbUser.uid,
-            fullName: isMasterAdmin
-              ? (fbUser.displayName || 'ইঞ্জিনিয়ার আব্বাস আলী')
-              : (fbUser.displayName || 'কাঞ্চনা ক্লাব সদস্য'),
-            fullNameEn: isMasterAdmin
-              ? (fbUser.displayName || 'Engr. Abbas Ali')
-              : (fbUser.displayName || 'KRC Member'),
-            email: fbUser.email,
-            mobile: fbUser.phoneNumber || '01815-000000',
-            address: 'কাঞ্চনা, সাতকানিয়া, চট্টগ্রাম',
-            addressEn: 'Kanchana, Satkania, Chittagong',
-            avatarUrl: fbUser.photoURL || undefined,
-            proposedMemberId: isMasterAdmin ? 'KRC-DEV-001' : undefined,
-          });
-
-          if (isMasterAdmin) {
-            newProfile.role = 'super_admin';
-            newProfile.status = 'Active';
-            newProfile.designation = 'সিস্টেম ডেভেলপার ও সুপার অ্যাডমিন';
-            newProfile.designationEn = 'System Developer & Super Admin';
-            await dataService.updateMemberProfile({
-              id: newProfile.id,
-              role: 'super_admin',
-              status: 'Active',
-              designation: newProfile.designation,
-              designationEn: newProfile.designationEn,
-            });
+            await ensureAdminRecord(fbUser.uid, fbUser.email);
           }
 
-          setCurrentUser(newProfile);
-          localStorage.setItem(CURRENT_USER_KEY, newProfile.id);
+          // Always resolve member document keyed by fbUser.uid
+          let cloudProfile = await dataService.fetchMemberFromCloud(fbUser.uid);
+
+          if (cloudProfile) {
+            if (isMasterAdmin && (cloudProfile.role !== 'super_admin' || cloudProfile.status !== 'Active')) {
+              cloudProfile = await dataService.updateMemberProfile(
+                {
+                  id: fbUser.uid,
+                  role: 'super_admin',
+                  status: 'Active',
+                  designation: 'সিস্টেম ডেভেলপার ও সুপার অ্যাডমিন',
+                  designationEn: 'System Developer & Super Admin',
+                },
+                'super_admin',
+                fbUser.uid
+              );
+            }
+            setCurrentUser(cloudProfile);
+          } else {
+            // Auto-create cloud-backed profile bound strictly to fbUser.uid
+            const newProfile = await dataService.registerMember({
+              id: fbUser.uid,
+              fullName: isMasterAdmin
+                ? (fbUser.displayName || 'ইঞ্জিনিয়ার আব্বাস আলী')
+                : (fbUser.displayName || 'কাঞ্চনা ক্লাব সদস্য'),
+              fullNameEn: isMasterAdmin
+                ? (fbUser.displayName || 'Engr. Abbas Ali')
+                : (fbUser.displayName || 'KRC Member'),
+              email: fbUser.email,
+              mobile: fbUser.phoneNumber || '01815-000000',
+              address: 'কাঞ্চনা, সাতকানিয়া, চট্টগ্রাম',
+              addressEn: 'Kanchana, Satkania, Chittagong',
+              avatarUrl: fbUser.photoURL || undefined,
+              proposedMemberId: isMasterAdmin ? 'KRC-DEV-001' : undefined,
+              isVerifiedMasterAdmin: isMasterAdmin,
+            });
+            setCurrentUser(newProfile);
+          }
+        } catch (err) {
+          console.error('Failed to sync authenticated profile:', err);
+          // Fallback to UID-matched cached record only while fbUser session is verified
+          const cached = dataService.getMemberById(fbUser.uid);
+          setCurrentUser(cached || null);
         }
       } else {
-        // If logged out from Firebase
-        if (localStorage.getItem(CURRENT_USER_KEY)) {
-          // If there was an active Firebase session that ended, clear it
-          setCurrentUser(null);
-          localStorage.removeItem(CURRENT_USER_KEY);
-        }
+        setCurrentUser(null);
       }
+
+      setIsAuthLoading(false);
     });
 
     return () => unsubscribe();
@@ -151,8 +130,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
       return { success: true };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'গুগল সাইন-ইন ব্যর্থ হয়েছে';
-      return { success: false, error: msg };
+      return { success: false, error: getFriendlyErrorMessage(err, 'গুগল সাইন-ইন ব্যর্থ হয়েছে।') };
     }
   };
 
@@ -162,7 +140,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (!cleanId) {
       return {
         success: false,
-        error: 'অনুগ্রহ করে সদস্য আইডি বা ইমেইল লিখুন।',
+        error: 'অনুগ্রহ করে ইমেইল ঠিকানা বা সদস্য আইডি লিখুন।',
       };
     }
 
@@ -173,7 +151,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       };
     }
 
-    // Determine target email
     let targetEmail = cleanId;
     if (!cleanId.includes('@')) {
       const member = dataService.getMemberById(cleanId);
@@ -182,7 +159,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       } else {
         return {
           success: false,
-          error: `"${cleanId}" আইডি সম্পর্কিত কোনো ইমেইল পাওয়া যায়নি। অনুগ্রহ করে সরাসরি ইমেইল দিয়ে লগইন করুন।`,
+          error: 'অনুগ্রহ করে আপনার নিবন্ধিত ইমেইল ঠিকানা দিয়ে লগইন করুন।',
         };
       }
     }
@@ -192,19 +169,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       return { success: true };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('invalid-credential') || msg.includes('wrong-password')) {
-        return { success: false, error: 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।' };
-      }
       if (msg.includes('user-not-found')) {
         return { success: false, error: 'এই ইমেইলে কোনো অ্যাকাউন্ট পাওয়া যায়নি। অনুগ্রহ করে প্রথমে রেজিস্টার করুন।' };
       }
-      if (msg.includes('too-many-requests')) {
-        return { success: false, error: 'অতিরিক্ত ব্যর্থ চেষ্টার কারণে অ্যাকাউন্ট সাময়িকভাবে লক হয়েছে। কিছুক্ষণ পর চেষ্টা করুন।' };
-      }
-      if (msg.includes('network-request-failed')) {
-        return { success: false, error: 'ইন্টারনেট সংযোগ বিচ্ছিন্ন। সংযোগ পরীক্ষা করে পুনরায় চেষ্টা করুন।' };
-      }
-      return { success: false, error: `লগইন ব্যর্থ হয়েছে: ${msg}` };
+      return { success: false, error: getFriendlyErrorMessage(err, 'লগইন ব্যর্থ হয়েছে।') };
     }
   };
 
@@ -225,7 +193,25 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       if (msg.includes('invalid-email')) {
         return { success: false, error: 'ইমেইল ঠিকানার ফরম্যাট সঠিক নয়।' };
       }
-      return { success: false, error: `পাসওয়ার্ড রিসেট লিংক পাঠাতে ব্যর্থ: ${msg}` };
+      return { success: false, error: getFriendlyErrorMessage(err, 'পাসওয়ার্ড রিসেট লিংক পাঠাতে ব্যর্থ।') };
+    }
+  };
+
+  const changePassword = async (
+    currentPassword: string,
+    newPassword: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!currentPassword || !newPassword) {
+      return { success: false, error: 'বর্তমান ও নতুন পাসওয়ার্ড দিন।' };
+    }
+    if (newPassword.length < 6) {
+      return { success: false, error: 'নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' };
+    }
+    try {
+      await changePasswordWithReauth(currentPassword, newPassword);
+      return { success: true };
+    } catch (err: unknown) {
+      return { success: false, error: getFriendlyErrorMessage(err, 'পাসওয়ার্ড পরিবর্তন ব্যর্থ হয়েছে।') };
     }
   };
 
@@ -245,63 +231,44 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       throw new Error('রেজিস্ট্রেশনের জন্য বৈধ ইমেইল ও পাসওয়ার্ড আবশ্যক।');
     }
 
-    // 1. Create real Firebase Auth user account
     const fbUser = await registerWithEmail(data.email, data.password, data.fullName);
 
-    // 2. Register profile in Firestore with matched UID
     const newMember = await dataService.registerMember({
       ...data,
       id: fbUser.uid,
     });
 
     setCurrentUser(newMember);
-    localStorage.setItem(CURRENT_USER_KEY, newMember.id);
     return newMember;
-  };
-
-  const loginAsDemoUser = (role: UserRole) => {
-    // Isolated client preview only, cannot impersonate super_admin in production cloud writes
-    const members = dataService.getMembersSync();
-    let target = members.find(m => m.role === role);
-
-    if (!target) {
-      if (role === 'guest') {
-        setCurrentUser(null);
-        localStorage.removeItem(CURRENT_USER_KEY);
-        return;
-      }
-      target = members[0];
-    }
-
-    setCurrentUser(target);
-    localStorage.setItem(CURRENT_USER_KEY, target.id);
   };
 
   const logout = async () => {
     await logOutFirebase();
     setCurrentUser(null);
-    localStorage.removeItem(CURRENT_USER_KEY);
   };
 
   const updateCurrentUserProfile = async (data: Partial<UserProfile>) => {
-    if (!currentUser) return;
-    try {
-      const updated = await dataService.updateMemberProfile(
-        { id: currentUser.id, ...data },
-        currentUser.role,
-        currentUser.id
-      );
-      if (updated) {
-        setCurrentUser(updated);
-      }
-    } catch (err: unknown) {
-      console.error('Update failed:', err);
-      throw err;
-    }
+    if (!currentUser || !firebaseUser) return;
+    // Strip protected fields from self-edits
+    const {
+      role: _r,
+      status: _s,
+      memberId: _m,
+      id: _i,
+      email: _e,
+      ...safeUpdates
+    } = data;
+
+    const updated = await dataService.updateMemberProfile(
+      { id: firebaseUser.uid, ...safeUpdates },
+      currentUser.role,
+      firebaseUser.uid
+    );
+    setCurrentUser(updated);
   };
 
   const hasPermission = (allowedRoles: UserRole[]): boolean => {
-    if (!currentUser) {
+    if (!currentUser || !firebaseUser) {
       return allowedRoles.includes('guest');
     }
     if (currentUser.status !== 'Active' && !allowedRoles.includes('guest')) {
@@ -321,14 +288,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       value={{
         currentUser,
         currentRole,
-        isAuthenticated: Boolean(currentUser),
+        isAuthenticated: Boolean(currentUser && firebaseUser),
         isFirebaseAuthenticated: Boolean(firebaseUser),
-        isDemoMode: !firebaseUser,
+        isAuthLoading,
         firebaseUser,
         login,
         loginWithGoogle,
         sendPasswordReset,
-        loginAsDemoUser,
+        changePassword,
         register,
         logout,
         updateCurrentUserProfile,

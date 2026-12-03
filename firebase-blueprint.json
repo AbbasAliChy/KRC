@@ -2,78 +2,125 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Registered member profile of Kanchana Renaissance Club",
+      "description": "Registered member private profile of Kanchana Renaissance Club",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
         "memberId": { "type": "string", "maxLength": 30 },
         "fullName": { "type": "string", "maxLength": 100 },
         "fullNameEn": { "type": "string", "maxLength": 100 },
-        "email": { "type": "string", "maxLength": 100 },
-        "mobile": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 120 },
+        "mobile": { "type": "string", "maxLength": 25 },
         "role": { "type": "string", "enum": ["guest", "member", "committee_member", "treasurer", "secretary", "admin", "super_admin"] },
         "status": { "type": "string", "enum": ["Pending", "Active", "Rejected", "Suspended", "Former"] },
         "avatarUrl": { "type": "string", "maxLength": 500 },
         "address": { "type": "string", "maxLength": 250 },
         "addressEn": { "type": "string", "maxLength": 250 },
+        "dateOfBirth": { "type": "string", "maxLength": 30 },
         "bloodGroup": { "type": "string", "maxLength": 10 },
         "occupation": { "type": "string", "maxLength": 100 },
+        "occupationEn": { "type": "string", "maxLength": 100 },
         "joinedDate": { "type": "string", "maxLength": 50 },
-        "designation": { "type": "string", "maxLength": 100 }
+        "joinedDateEn": { "type": "string", "maxLength": 50 },
+        "designation": { "type": "string", "maxLength": 100 },
+        "designationEn": { "type": "string", "maxLength": 100 }
       },
       "required": ["id", "memberId", "fullName", "email", "mobile", "role", "status"]
+    },
+    "MemberDirectoryEntry": {
+      "title": "MemberDirectoryEntry",
+      "description": "Public/member-visible directory card without private contact PII",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "memberId": { "type": "string", "maxLength": 30 },
+        "fullName": { "type": "string", "maxLength": 100 },
+        "fullNameEn": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["Pending", "Active", "Rejected", "Suspended", "Former"] },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "bloodGroup": { "type": "string", "maxLength": 10 },
+        "joinedDate": { "type": "string", "maxLength": 50 },
+        "joinedDateEn": { "type": "string", "maxLength": 50 },
+        "designation": { "type": "string", "maxLength": 100 },
+        "designationEn": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["id", "memberId", "fullName", "fullNameEn", "status"]
     },
     "Notice": {
       "title": "Notice",
       "description": "Official club announcements and notices",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
         "title": { "type": "string", "maxLength": 200 },
         "titleEn": { "type": "string", "maxLength": 200 },
         "content": { "type": "string", "maxLength": 5000 },
         "contentEn": { "type": "string", "maxLength": 5000 },
         "category": { "type": "string", "enum": ["urgent", "important", "general", "meeting", "event"] },
         "publishDate": { "type": "string", "maxLength": 50 },
+        "publishDateEn": { "type": "string", "maxLength": 50 },
         "author": { "type": "string", "maxLength": 100 },
-        "isPinned": { "type": "boolean" }
+        "authorEn": { "type": "string", "maxLength": 100 },
+        "isPinned": { "type": "boolean" },
+        "isNew": { "type": "boolean" },
+        "attachmentName": { "type": "string", "maxLength": 200 },
+        "attachmentUrl": { "type": "string", "maxLength": 500 }
       },
-      "required": ["id", "title", "content", "category", "publishDate", "author"]
+      "required": ["id", "title", "content", "category", "publishDate", "author", "isPinned"]
     },
     "ClubEvent": {
       "title": "ClubEvent",
       "description": "Club events and sports tournaments",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
         "title": { "type": "string", "maxLength": 200 },
         "titleEn": { "type": "string", "maxLength": 200 },
         "description": { "type": "string", "maxLength": 3000 },
         "descriptionEn": { "type": "string", "maxLength": 3000 },
         "date": { "type": "string", "maxLength": 50 },
+        "dateEn": { "type": "string", "maxLength": 50 },
         "time": { "type": "string", "maxLength": 50 },
+        "timeEn": { "type": "string", "maxLength": 50 },
         "location": { "type": "string", "maxLength": 200 },
+        "locationEn": { "type": "string", "maxLength": 200 },
         "organizer": { "type": "string", "maxLength": 100 },
+        "organizerEn": { "type": "string", "maxLength": 100 },
         "coverImage": { "type": "string", "maxLength": 500 },
         "status": { "type": "string", "enum": ["upcoming", "ongoing", "completed", "cancelled"] },
+        "maxParticipants": { "type": "number" },
         "participantsCount": { "type": "number" }
       },
-      "required": ["id", "title", "description", "date", "location", "status"]
+      "required": ["id", "title", "description", "date", "location", "status", "participantsCount"]
+    },
+    "EventRsvp": {
+      "title": "EventRsvp",
+      "description": "Authenticated member RSVP record for an event",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "eventId": { "type": "string", "maxLength": 128 },
+        "memberName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["uid", "eventId", "memberName", "createdAt"]
     },
     "FinancialTransaction": {
       "title": "FinancialTransaction",
       "description": "Treasurer ledger record of income or expense",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
         "date": { "type": "string", "maxLength": 50 },
+        "dateEn": { "type": "string", "maxLength": 50 },
         "type": { "type": "string", "enum": ["income", "expense"] },
         "category": { "type": "string", "maxLength": 100 },
         "categoryEn": { "type": "string", "maxLength": 100 },
         "description": { "type": "string", "maxLength": 500 },
+        "descriptionEn": { "type": "string", "maxLength": 500 },
         "amount": { "type": "number" },
         "receiptNo": { "type": "string", "maxLength": 50 },
-        "recordedBy": { "type": "string", "maxLength": 100 }
+        "recordedBy": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "date", "type", "category", "amount", "recordedBy"]
     },
@@ -82,21 +129,65 @@
       "description": "Emergency blood donor registry for Kanchana community",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "maxLength": 100 },
-        "bloodGroup": { "type": "string", "maxLength": 10 },
-        "phone": { "type": "string", "maxLength": 20 },
+        "bloodGroup": { "type": "string", "enum": ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"] },
+        "phone": { "type": "string", "maxLength": 25 },
         "location": { "type": "string", "maxLength": 150 },
         "lastDonated": { "type": "string", "maxLength": 50 },
-        "isAvailable": { "type": "boolean" }
+        "isAvailable": { "type": "boolean" },
+        "memberId": { "type": "string", "maxLength": 30 }
       },
-      "required": ["id", "name", "bloodGroup", "phone", "location", "isAvailable"]
+      "required": ["id", "ownerUid", "name", "bloodGroup", "phone", "location", "isAvailable"]
+    },
+    "Meeting": {
+      "title": "Meeting",
+      "description": "Club meetings, agendas, and resolutions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "titleEn": { "type": "string", "maxLength": 200 },
+        "type": { "type": "string", "enum": ["monthly", "executive", "annual_general", "special"] },
+        "date": { "type": "string", "maxLength": 50 },
+        "dateEn": { "type": "string", "maxLength": 50 },
+        "time": { "type": "string", "maxLength": 50 },
+        "timeEn": { "type": "string", "maxLength": 50 },
+        "location": { "type": "string", "maxLength": 200 },
+        "locationEn": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["upcoming", "completed"] },
+        "agenda": { "type": "array" },
+        "agendaEn": { "type": "array" },
+        "attendeesCount": { "type": "number" }
+      },
+      "required": ["id", "title", "type", "date", "time", "location", "status"]
+    },
+    "Album": {
+      "title": "Album",
+      "description": "Club photo album metadata and photos",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "titleEn": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "enum": ["Annual Program", "Sports", "Social Activities", "Meetings", "Awards", "Miscellaneous"] },
+        "year": { "type": "string", "maxLength": 20 },
+        "photoCount": { "type": "number" },
+        "coverImage": { "type": "string", "maxLength": 500 },
+        "photos": { "type": "array" }
+      },
+      "required": ["id", "title", "category", "year", "photoCount", "coverImage"]
     }
   },
   "firestore": {
     "/members/{memberId}": {
       "schema": "UserProfile",
-      "description": "Registered club members directory"
+      "description": "Private member profile documents (owner & admin access)"
+    },
+    "/member_directory/{memberId}": {
+      "schema": "MemberDirectoryEntry",
+      "description": "Member directory summary cards without private contact PII"
     },
     "/notices/{noticeId}": {
       "schema": "Notice",
@@ -106,13 +197,25 @@
       "schema": "ClubEvent",
       "description": "Club programs and sports tournaments"
     },
+    "/events/{eventId}/rsvps/{userId}": {
+      "schema": "EventRsvp",
+      "description": "Per-user RSVP records for events"
+    },
     "/transactions/{transactionId}": {
       "schema": "FinancialTransaction",
       "description": "Financial transactions and audit ledger"
     },
     "/blood_donors/{donorId}": {
       "schema": "BloodDonor",
-      "description": "Emergency blood donor directory for members and community"
+      "description": "Emergency blood donor directory for authenticated club users"
+    },
+    "/meetings/{meetingId}": {
+      "schema": "Meeting",
+      "description": "Club executive and general meetings"
+    },
+    "/albums/{albumId}": {
+      "schema": "Album",
+      "description": "Club photo gallery albums"
     }
   }
 }

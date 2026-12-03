@@ -2,98 +2,461 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper functions
-    function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-    function incoming() {
-      return request.resource.data;
-    }
-    function existing() {
-      return resource.data;
-    }
-    function isSignedIn() {
-      return request.auth != null;
-    }
-    function isAdmin() {
-      return isSignedIn() && (
-        request.auth.token.email == 'abbasalictg01815@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
-    }
-    function isTreasurer() {
-      return isAdmin() || (
-        isSignedIn() &&
-        exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in ['treasurer', 'admin', 'super_admin']
-      );
-    }
-    function isSecretary() {
-      return isAdmin() || (
-        isSignedIn() &&
-        exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in ['secretary', 'admin', 'super_admin']
-      );
-    }
-
-    // Default deny
+    // =====================================================
+    // GLOBAL DEFAULT DENY
+    // =====================================================
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // Connection test document
+    // =====================================================
+    // CORE SECURITY HELPERS
+    // =====================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedAdminEmail() {
+      return isSignedIn() &&
+        request.auth.token.email == 'abbasalictg01815@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedAdminEmail() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasActiveMemberRole(allowedRoles) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/members/$(request.auth.uid)).data.status == 'Active' &&
+        get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in allowedRoles;
+    }
+
+    function isTreasurer() {
+      return isAdmin() || hasActiveMemberRole(['treasurer', 'admin', 'super_admin']);
+    }
+
+    function isSecretary() {
+      return isAdmin() || hasActiveMemberRole(['secretary', 'admin', 'super_admin']);
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isOptionalNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isSafeUrlOrEmpty(val) {
+      return val is string && val.size() <= 500 && (
+        val == '' ||
+        val.matches('^https://.*') ||
+        val.matches('^http://.*')
+      );
+    }
+
+    // =====================================================
+    // VALIDATION BLUEPRINTS (MATCHING firebase-blueprint.json)
+    // =====================================================
+    function isValidAdminRecord(data, adminId) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'updatedAt']) &&
+        data.uid == adminId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.role == 'super_admin' &&
+        data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isValidMember(data, memberDocId) {
+      return data.keys().hasAll(['id', 'memberId', 'fullName', 'email', 'mobile', 'role', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'memberId', 'fullName', 'fullNameEn', 'email', 'mobile',
+          'role', 'status', 'avatarUrl', 'address', 'addressEn', 'dateOfBirth',
+          'bloodGroup', 'occupation', 'occupationEn', 'joinedDate', 'joinedDateEn',
+          'designation', 'designationEn', 'committeeHistory', 'stats', 'achievements', 'documents'
+        ]) &&
+        data.id == memberDocId &&
+        data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 30 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        isOptionalString(data, 'fullNameEn', 100) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.mobile is string && data.mobile.size() >= 5 && data.mobile.size() <= 25 &&
+        data.role in ['guest', 'member', 'committee_member', 'treasurer', 'secretary', 'admin', 'super_admin'] &&
+        data.status in ['Pending', 'Active', 'Rejected', 'Suspended', 'Former'] &&
+        (!('avatarUrl' in data) || isSafeUrlOrEmpty(data.avatarUrl)) &&
+        isOptionalString(data, 'address', 250) &&
+        isOptionalString(data, 'addressEn', 250) &&
+        isOptionalString(data, 'dateOfBirth', 30) &&
+        isOptionalString(data, 'bloodGroup', 20) &&
+        isOptionalString(data, 'occupation', 100) &&
+        isOptionalString(data, 'occupationEn', 100) &&
+        isOptionalString(data, 'joinedDate', 50) &&
+        isOptionalString(data, 'joinedDateEn', 50) &&
+        isOptionalString(data, 'designation', 100) &&
+        isOptionalString(data, 'designationEn', 100) &&
+        (!('committeeHistory' in data) || (data.committeeHistory is list && data.committeeHistory.size() <= 20)) &&
+        (!('achievements' in data) || (data.achievements is list && data.achievements.size() <= 20)) &&
+        (!('documents' in data) || (data.documents is list && data.documents.size() <= 20)) &&
+        (!('stats' in data) || data.stats is map);
+    }
+
+    function isValidDirectoryEntry(data, memberDocId) {
+      return data.keys().hasAll(['id', 'memberId', 'fullName', 'fullNameEn', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'memberId', 'fullName', 'fullNameEn', 'status',
+          'avatarUrl', 'bloodGroup', 'joinedDate', 'joinedDateEn',
+          'designation', 'designationEn'
+        ]) &&
+        data.id == memberDocId &&
+        data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 30 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.fullNameEn is string && data.fullNameEn.size() >= 1 && data.fullNameEn.size() <= 100 &&
+        data.status in ['Pending', 'Active', 'Rejected', 'Suspended', 'Former'] &&
+        (!('avatarUrl' in data) || isSafeUrlOrEmpty(data.avatarUrl)) &&
+        isOptionalString(data, 'bloodGroup', 20) &&
+        isOptionalString(data, 'joinedDate', 50) &&
+        isOptionalString(data, 'joinedDateEn', 50) &&
+        isOptionalString(data, 'designation', 100) &&
+        isOptionalString(data, 'designationEn', 100);
+    }
+
+    function isValidNotice(data, noticeDocId) {
+      return data.keys().hasAll(['id', 'title', 'content', 'category', 'publishDate', 'author', 'isPinned']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'titleEn', 'content', 'contentEn', 'category',
+          'publishDate', 'publishDateEn', 'author', 'authorEn',
+          'isPinned', 'isNew', 'attachmentName', 'attachmentUrl'
+        ]) &&
+        data.id == noticeDocId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        isOptionalString(data, 'titleEn', 200) &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 5000 &&
+        isOptionalString(data, 'contentEn', 5000) &&
+        data.category in ['urgent', 'important', 'general', 'meeting', 'event'] &&
+        data.publishDate is string && data.publishDate.size() <= 50 &&
+        isOptionalString(data, 'publishDateEn', 50) &&
+        data.author is string && data.author.size() >= 1 && data.author.size() <= 100 &&
+        isOptionalString(data, 'authorEn', 100) &&
+        data.isPinned is bool &&
+        isOptionalBool(data, 'isNew') &&
+        isOptionalString(data, 'attachmentName', 200) &&
+        (!('attachmentUrl' in data) || data.attachmentUrl == '#' || isSafeUrlOrEmpty(data.attachmentUrl));
+    }
+
+    function isValidEvent(data, eventDocId) {
+      return data.keys().hasAll(['id', 'title', 'description', 'date', 'location', 'status', 'participantsCount']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'titleEn', 'description', 'descriptionEn',
+          'date', 'dateEn', 'time', 'timeEn', 'location', 'locationEn',
+          'organizer', 'organizerEn', 'coverImage', 'status',
+          'maxParticipants', 'participantsCount', 'agenda', 'isUserRegistered'
+        ]) &&
+        data.id == eventDocId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        isOptionalString(data, 'titleEn', 200) &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 3000 &&
+        isOptionalString(data, 'descriptionEn', 3000) &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 50 &&
+        isOptionalString(data, 'dateEn', 50) &&
+        isOptionalString(data, 'time', 50) &&
+        isOptionalString(data, 'timeEn', 50) &&
+        data.location is string && data.location.size() >= 1 && data.location.size() <= 200 &&
+        isOptionalString(data, 'locationEn', 200) &&
+        isOptionalString(data, 'organizer', 100) &&
+        isOptionalString(data, 'organizerEn', 100) &&
+        (!('coverImage' in data) || isSafeUrlOrEmpty(data.coverImage)) &&
+        data.status in ['upcoming', 'ongoing', 'completed', 'cancelled'] &&
+        isOptionalNumber(data, 'maxParticipants', 1, 100000) &&
+        data.participantsCount is number && data.participantsCount >= 0 && data.participantsCount <= 100000 &&
+        (!('agenda' in data) || (data.agenda is list && data.agenda.size() <= 30)) &&
+        isOptionalBool(data, 'isUserRegistered');
+    }
+
+    function isValidEventRsvp(data, eventDocId, userId) {
+      return data.keys().hasAll(['uid', 'eventId', 'memberName', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'eventId', 'memberName', 'createdAt']) &&
+        data.uid == userId &&
+        data.eventId == eventDocId &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 100 &&
+        data.createdAt is string && data.createdAt.size() <= 50;
+    }
+
+    function isValidTransaction(data, txDocId) {
+      return data.keys().hasAll(['id', 'date', 'type', 'category', 'amount', 'recordedBy']) &&
+        data.keys().hasOnly([
+          'id', 'date', 'dateEn', 'type', 'category', 'categoryEn',
+          'description', 'descriptionEn', 'amount', 'receiptNo', 'recordedBy'
+        ]) &&
+        data.id == txDocId &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 50 &&
+        isOptionalString(data, 'dateEn', 50) &&
+        data.type in ['income', 'expense'] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 100 &&
+        isOptionalString(data, 'categoryEn', 100) &&
+        isOptionalString(data, 'description', 500) &&
+        isOptionalString(data, 'descriptionEn', 500) &&
+        data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
+        isOptionalString(data, 'receiptNo', 50) &&
+        data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 120;
+    }
+
+    function isValidBloodDonor(data, donorDocId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'name', 'bloodGroup', 'phone', 'location', 'isAvailable']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'name', 'nameEn', 'bloodGroup', 'phone',
+          'location', 'locationEn', 'lastDonated', 'isAvailable', 'memberId'
+        ]) &&
+        data.id == donorDocId &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        isOptionalString(data, 'nameEn', 100) &&
+        data.bloodGroup in ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'] &&
+        data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 25 &&
+        data.location is string && data.location.size() >= 1 && data.location.size() <= 150 &&
+        isOptionalString(data, 'locationEn', 150) &&
+        isOptionalString(data, 'lastDonated', 50) &&
+        data.isAvailable is bool &&
+        isOptionalString(data, 'memberId', 30);
+    }
+
+    function isValidMeeting(data, meetingDocId) {
+      return data.keys().hasAll(['id', 'title', 'type', 'date', 'time', 'location', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'titleEn', 'type', 'date', 'dateEn', 'time', 'timeEn',
+          'location', 'locationEn', 'status', 'agenda', 'agendaEn',
+          'decisions', 'decisionsEn', 'attendeesCount', 'minutesUrl'
+        ]) &&
+        data.id == meetingDocId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        isOptionalString(data, 'titleEn', 200) &&
+        data.type in ['monthly', 'executive', 'annual_general', 'special'] &&
+        data.date is string && data.date.size() <= 50 &&
+        isOptionalString(data, 'dateEn', 50) &&
+        data.time is string && data.time.size() <= 50 &&
+        isOptionalString(data, 'timeEn', 50) &&
+        data.location is string && data.location.size() <= 200 &&
+        isOptionalString(data, 'locationEn', 200) &&
+        data.status in ['upcoming', 'completed'] &&
+        (!('agenda' in data) || (data.agenda is list && data.agenda.size() <= 30)) &&
+        (!('agendaEn' in data) || (data.agendaEn is list && data.agendaEn.size() <= 30)) &&
+        (!('decisions' in data) || (data.decisions is list && data.decisions.size() <= 30)) &&
+        (!('decisionsEn' in data) || (data.decisionsEn is list && data.decisionsEn.size() <= 30)) &&
+        isOptionalNumber(data, 'attendeesCount', 0, 10000) &&
+        (!('minutesUrl' in data) || data.minutesUrl == '#' || isSafeUrlOrEmpty(data.minutesUrl));
+    }
+
+    function isValidAlbum(data, albumDocId) {
+      return data.keys().hasAll(['id', 'title', 'category', 'year', 'photoCount', 'coverImage']) &&
+        data.keys().hasOnly(['id', 'title', 'titleEn', 'category', 'year', 'photoCount', 'coverImage', 'photos']) &&
+        data.id == albumDocId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        isOptionalString(data, 'titleEn', 200) &&
+        data.category in ['Annual Program', 'Sports', 'Social Activities', 'Meetings', 'Awards', 'Miscellaneous'] &&
+        data.year is string && data.year.size() <= 20 &&
+        data.photoCount is number && data.photoCount >= 0 && data.photoCount <= 500 &&
+        isSafeUrlOrEmpty(data.coverImage) &&
+        (!('photos' in data) || (data.photos is list && data.photos.size() <= 100));
+    }
+
+    // =====================================================
+    // CONNECTION DIAGNOSTIC TEST DOCUMENT
+    // =====================================================
     match /test/{testId} {
-      allow read: if true;
-      allow write: if isAdmin();
+      allow get: if isValidId(testId) && testId == 'connection';
+      allow write: if isAdmin() && isValidId(testId);
     }
 
-    // Admins collection (Bootstrap authorization)
+    // =====================================================
+    // BOOTSTRAP ADMINS COLLECTION
+    // =====================================================
     match /admins/{adminId} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin() || (isSignedIn() && request.auth.token.email == 'abbasalictg01815@gmail.com');
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list: if false;
+      allow create, update: if isSignedIn() && isValidId(adminId) && isValidAdminRecord(incoming(), adminId) && (
+        (request.auth.uid == adminId && isVerifiedAdminEmail()) || isAdmin()
+      );
+      allow delete: if isAdmin() && isValidId(adminId) && adminId != request.auth.uid;
     }
 
-    // Members collection
+    // =====================================================
+    // MEMBERS PRIVATE PROFILES (PII ISOLATED)
+    // =====================================================
     match /members/{memberId} {
-      allow read: if true;
-      allow create: if isSignedIn() && isValidId(memberId) && (request.auth.uid == memberId || isAdmin());
-      // Ordinary members cannot modify their own role, status, or memberId
-      allow update: if isSignedIn() && isValidId(memberId) && (
-        isAdmin() ||
-        (
+      allow get: if isSignedIn() && isValidId(memberId) && (
+        request.auth.uid == memberId || isAdmin()
+      );
+      // Only verified Super Admin or Admin docs may list full private profiles
+      allow list: if isVerifiedAdminEmail() || (
+        isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+
+      allow create: if isSignedIn() && isValidId(memberId) && isValidMember(incoming(), memberId) && (
+        isAdmin() || (
           request.auth.uid == memberId &&
+          incoming().role == 'guest' &&
+          incoming().status == 'Pending' &&
+          (!('email' in request.auth.token) || request.auth.token.email == null || incoming().email == request.auth.token.email)
+        )
+      );
+
+      allow update: if isSignedIn() && isValidId(memberId) && isValidMember(incoming(), memberId) && (
+        isAdmin() || (
+          request.auth.uid == memberId &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'fullNameEn', 'mobile', 'address', 'addressEn',
+            'dateOfBirth', 'bloodGroup', 'occupation', 'occupationEn', 'avatarUrl'
+          ]) &&
           incoming().role == existing().role &&
+          incoming().status == existing().status &&
+          incoming().memberId == existing().memberId &&
+          incoming().id == existing().id &&
+          incoming().email == existing().email
+        )
+      );
+
+      allow delete: if isAdmin() && isValidId(memberId);
+    }
+
+    // =====================================================
+    // MEMBER DIRECTORY SUMMARY (NO EMAIL / PHONE / ADDRESS)
+    // =====================================================
+    match /member_directory/{memberId} {
+      allow get: if isSignedIn() && isValidId(memberId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(memberId) && isValidDirectoryEntry(incoming(), memberId) && (
+        isAdmin() || (request.auth.uid == memberId && incoming().status == 'Pending')
+      );
+      allow update: if isSignedIn() && isValidId(memberId) && isValidDirectoryEntry(incoming(), memberId) && (
+        isAdmin() || (
+          request.auth.uid == memberId &&
           incoming().status == existing().status &&
           incoming().memberId == existing().memberId
         )
       );
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() && isValidId(memberId);
     }
 
-    // Notices collection
+    // =====================================================
+    // OFFICIAL CLUB NOTICES
+    // =====================================================
     match /notices/{noticeId} {
-      allow read: if true;
-      allow create, update, delete: if isSecretary() && isValidId(noticeId);
+      allow get: if isValidId(noticeId);
+      allow list: if true;
+      allow create, update: if isSecretary() && isValidId(noticeId) && isValidNotice(incoming(), noticeId);
+      allow delete: if isSecretary() && isValidId(noticeId);
     }
 
-    // Events collection
+    // =====================================================
+    // CLUB EVENTS & RSVP SUBCOLLECTION
+    // =====================================================
     match /events/{eventId} {
-      allow read: if true;
-      allow create, update, delete: if isSecretary() && isValidId(eventId);
+      allow get: if isValidId(eventId);
+      allow list: if true;
+      allow create: if isSecretary() && isValidId(eventId) && isValidEvent(incoming(), eventId);
+      allow update: if isValidId(eventId) && isValidEvent(incoming(), eventId) && (
+        isSecretary() || (
+          isSignedIn() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['participantsCount']) &&
+          (
+            (incoming().participantsCount == existing().participantsCount + 1 &&
+             existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid))) ||
+            (incoming().participantsCount == existing().participantsCount - 1 &&
+             incoming().participantsCount >= 0 &&
+             !existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid)))
+          )
+        )
+      );
+      allow delete: if isSecretary() && isValidId(eventId);
+
+      match /rsvps/{userId} {
+        allow get: if isSignedIn() && isValidId(eventId) && isValidId(userId) && (
+          request.auth.uid == userId || isSecretary()
+        );
+        allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+        allow create: if isSignedIn() && isValidId(eventId) && isValidId(userId) &&
+          request.auth.uid == userId &&
+          isValidEventRsvp(incoming(), eventId, userId) &&
+          exists(/databases/$(database)/documents/events/$(eventId));
+        allow delete: if isSignedIn() && isValidId(eventId) && isValidId(userId) && (
+          request.auth.uid == userId || isSecretary()
+        );
+      }
     }
 
-    // Financial Transactions (Treasurer & Admin only)
+    // =====================================================
+    // FINANCIAL TRANSACTIONS (TREASURER & ADMIN ONLY)
+    // =====================================================
     match /transactions/{transactionId} {
-      allow read: if isTreasurer();
-      allow create, update, delete: if isTreasurer() && isValidId(transactionId);
+      allow get: if isTreasurer() && isValidId(transactionId);
+      allow list: if isTreasurer();
+      allow create, update: if isTreasurer() && isValidId(transactionId) && isValidTransaction(incoming(), transactionId);
+      allow delete: if isAdmin() && isValidId(transactionId);
     }
 
-    // Blood Donors Directory
+    // =====================================================
+    // EMERGENCY BLOOD DONOR DIRECTORY
+    // =====================================================
     match /blood_donors/{donorId} {
-      allow read: if true;
-      allow create: if isSignedIn() && isValidId(donorId);
-      allow update: if isSignedIn() && isValidId(donorId) && (request.auth.uid == donorId || isAdmin());
-      allow delete: if isAdmin();
+      allow get: if isSignedIn() && isValidId(donorId) && (
+        existing().ownerUid == request.auth.uid ||
+        existing().isAvailable == true ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.ownerUid == request.auth.uid ||
+        resource.data.isAvailable == true ||
+        isVerifiedAdminEmail()
+      );
+      allow create: if isSignedIn() && isValidId(donorId) && isValidBloodDonor(incoming(), donorId) && (
+        incoming().ownerUid == request.auth.uid || isAdmin()
+      );
+      allow update: if isSignedIn() && isValidId(donorId) && isValidBloodDonor(incoming(), donorId) && (
+        isAdmin() || (
+          existing().ownerUid == request.auth.uid &&
+          incoming().ownerUid == existing().ownerUid
+        )
+      );
+      allow delete: if isSignedIn() && isValidId(donorId) && (
+        existing().ownerUid == request.auth.uid || isAdmin()
+      );
+    }
+
+    // =====================================================
+    // CLUB MEETINGS & PHOTO ALBUMS
+    // =====================================================
+    match /meetings/{meetingId} {
+      allow get: if isValidId(meetingId);
+      allow list: if true;
+      allow create, update: if isSecretary() && isValidId(meetingId) && isValidMeeting(incoming(), meetingId);
+      allow delete: if isSecretary() && isValidId(meetingId);
+    }
+
+    match /albums/{albumId} {
+      allow get: if isValidId(albumId);
+      allow list: if true;
+      allow create, update: if isSecretary() && isValidId(albumId) && isValidAlbum(incoming(), albumId);
+      allow delete: if isSecretary() && isValidId(albumId);
     }
   }
 }

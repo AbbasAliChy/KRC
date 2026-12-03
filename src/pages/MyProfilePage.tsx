@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { Badge } from '../components/common/Badge';
@@ -13,15 +13,12 @@ import {
   Lock,
   LogOut,
   ChevronRight,
-  ShieldCheck,
   CheckCircle2,
-  Calendar,
   Smartphone,
-  Phone,
-  Mail,
-  MapPin,
   Send,
-  Sparkles,
+  AlertCircle,
+  Loader2,
+  Award,
 } from 'lucide-react';
 import { Modal } from '../components/common/Modal';
 
@@ -32,7 +29,7 @@ interface MyProfilePageProps {
 
 export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onLogout, onNavigateLogin }) => {
   const { language } = useLanguage();
-  const { currentUser, updateCurrentUserProfile } = useAuth();
+  const { currentUser, firebaseUser, updateCurrentUserProfile, changePassword } = useAuth();
   const isBn = language === 'bn';
 
   const [activeModal, setActiveModal] = useState<string | null>(null);
@@ -45,8 +42,22 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onLogout, onNaviga
   const [payCategory, setPayCategory] = useState('মাসিক সদস্য চাঁদা');
   const [payPhone, setPayPhone] = useState(currentUser?.mobile || '');
   const [payTrxId, setPayTrxId] = useState('');
+  const [paymentErrorMsg, setPaymentErrorMsg] = useState('');
   const [paymentSuccessMsg, setPaymentSuccessMsg] = useState('');
+
+  // Password change states
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordErrorMsg, setPasswordErrorMsg] = useState('');
   const [passwordSuccessMsg, setPasswordSuccessMsg] = useState('');
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+
+  useEffect(() => {
+    if (currentUser?.mobile) {
+      setPayPhone(currentUser.mobile);
+    }
+  }, [currentUser?.mobile]);
 
   if (!currentUser) {
     return (
@@ -72,26 +83,98 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onLogout, onNaviga
     );
   }
 
+  const hasPasswordProvider = Boolean(
+    firebaseUser?.providerData?.some(p => p.providerId === 'password')
+  );
+
   const handlePaymentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payTrxId.trim() || !payAmount.trim()) return;
+    setPaymentErrorMsg('');
+    setPaymentSuccessMsg('');
+
+    const parsedAmount = Number(payAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setPaymentErrorMsg(isBn ? 'অনুগ্রহ করে সঠিক পরিমাণ লিখুন।' : 'Please enter a valid positive amount.');
+      return;
+    }
+    if (!payTrxId.trim() || payTrxId.trim().length < 4) {
+      setPaymentErrorMsg(isBn ? 'সঠিক TrxID লিখুন (কমপক্ষে ৪ অক্ষর)।' : 'Please enter a valid transaction ID.');
+      return;
+    }
 
     dataService.addNotification({
       title: `অনলাইন চাঁদা জমার ট্রানজেকশন: ${currentUser.fullName}`,
       titleEn: `Online Fee Payment Submitted: ${currentUser.fullNameEn}`,
-      message: `${currentUser.memberId} কর্তৃক ${payCategory} বাবদ ৳ ${payAmount} (TrxID: ${payTrxId}) জমা দেওয়া হয়েছে। কোষাধ্যক্ষ অডিট প্রয়োজন।`,
-      messageEn: `${currentUser.memberId} submitted ৳ ${payAmount} for ${payCategory} (TrxID: ${payTrxId}).`,
+      message: `${currentUser.memberId} কর্তৃক ${payCategory} বাবদ ৳ ${parsedAmount} (প্রেরক: ${payPhone}, TrxID: ${payTrxId.trim()}) জমা দেওয়া হয়েছে। কোষাধ্যক্ষ যাচাই প্রয়োজন।`,
+      messageEn: `${currentUser.memberId} submitted ৳ ${parsedAmount} for ${payCategory} (TrxID: ${payTrxId.trim()}).`,
       type: 'info',
       linkScreen: 'finance',
     });
 
-    setPaymentSuccessMsg(isBn ? 'ধন্যবাদ! আপনার পেমেন্ট তথ্য কোষাধ্যক্ষের কাছে যাচাইয়ের জন্য পাঠানো হয়েছে।' : 'Payment details submitted to Treasurer for verification.');
+    setPaymentSuccessMsg(
+      isBn
+        ? 'ধন্যবাদ! আপনার পেমেন্ট তথ্য কোষাধ্যক্ষের যাচাইয়ের জন্য পাঠানো হয়েছে।'
+        : 'Payment details submitted to the Treasurer for verification.'
+    );
     setPayTrxId('');
     setTimeout(() => {
       setPaymentSuccessMsg('');
       setActiveModal(null);
     }, 3000);
   };
+
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordErrorMsg('');
+    setPasswordSuccessMsg('');
+
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      setPasswordErrorMsg(isBn ? 'সবগুলো ঘর পূরণ করুন।' : 'Please fill in all fields.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setPasswordErrorMsg(isBn ? 'নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' : 'New password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordErrorMsg(isBn ? 'নতুন পাসওয়ার্ড এবং নিশ্চিতকরণ মিলছে না।' : 'New password and confirmation do not match.');
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    const result = await changePassword(currentPassword, newPassword);
+    setIsUpdatingPassword(false);
+
+    if (result.success) {
+      setPasswordSuccessMsg(
+        isBn ? 'পাসওয়ার্ড সফলভাবে পরিবর্তিত হয়েছে!' : 'Password changed successfully!'
+      );
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setTimeout(() => {
+        setPasswordSuccessMsg('');
+        setActiveModal(null);
+      }, 2200);
+    } else {
+      setPasswordErrorMsg(
+        result.error || (isBn ? 'পাসওয়ার্ড পরিবর্তন ব্যর্থ হয়েছে।' : 'Failed to change password.')
+      );
+    }
+  };
+
+  const closePasswordModal = () => {
+    setPasswordErrorMsg('');
+    setPasswordSuccessMsg('');
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setActiveModal(null);
+  };
+
+  const feeSummaryLabel = currentUser.stats?.feePayments
+    ? `${currentUser.stats.feePayments} • ${isBn ? 'অনলাইন পেমেন্ট' : 'Online Pay'}`
+    : (isBn ? 'হিসাব যাচাই ও অনলাইন পেমেন্ট' : 'View Dues & Online Pay');
 
   return (
     <div className="space-y-4 pb-20 px-3 sm:px-0 animate-in fade-in duration-150">
@@ -169,7 +252,7 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onLogout, onNaviga
                 {isBn ? 'চাঁদা ও অনুদান পরিশোধ (বিকাশ / নগদ)' : 'Membership Dues & Donation'}
               </span>
               <span className="text-[10px] text-emerald-600 font-semibold">
-                {isBn ? '১০/১২ মাস পরিশোধিত • অনলাইন পেমেন্ট' : '10/12 Months Paid • Online Pay'}
+                {feeSummaryLabel}
               </span>
             </div>
           </div>
@@ -247,31 +330,33 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onLogout, onNaviga
         >
           <div className="space-y-3 text-xs">
             <div className="flex justify-between border-b pb-1.5">
-              <span className="text-slate-500">নাম:</span>
+              <span className="text-slate-500">{isBn ? 'নাম:' : 'Name:'}</span>
               <span className="font-bold text-slate-800">{currentUser.fullName}</span>
             </div>
             <div className="flex justify-between border-b pb-1.5">
-              <span className="text-slate-500">ইংরেজি নাম:</span>
+              <span className="text-slate-500">{isBn ? 'ইংরেজি নাম:' : 'English Name:'}</span>
               <span className="font-semibold text-slate-700">{currentUser.fullNameEn}</span>
             </div>
             <div className="flex justify-between border-b pb-1.5">
-              <span className="text-slate-500">সদস্য আইডি:</span>
+              <span className="text-slate-500">{isBn ? 'সদস্য আইডি:' : 'Member ID:'}</span>
               <span className="font-mono font-bold text-blue-700">{currentUser.memberId}</span>
             </div>
             <div className="flex justify-between border-b pb-1.5">
-              <span className="text-slate-500">মোবাইল:</span>
+              <span className="text-slate-500">{isBn ? 'মোবাইল:' : 'Mobile:'}</span>
               <span className="font-mono font-bold text-slate-800">{currentUser.mobile}</span>
             </div>
             <div className="flex justify-between border-b pb-1.5">
-              <span className="text-slate-500">ইমেইল:</span>
+              <span className="text-slate-500">{isBn ? 'ইমেইল:' : 'Email:'}</span>
               <span className="font-mono text-slate-800">{currentUser.email}</span>
             </div>
             <div className="flex justify-between border-b pb-1.5">
-              <span className="text-slate-500">রক্তের গ্রুপ:</span>
-              <span className="font-bold text-rose-600">{currentUser.bloodGroup || 'B+'}</span>
+              <span className="text-slate-500">{isBn ? 'রক্তের গ্রুপ:' : 'Blood Group:'}</span>
+              <span className="font-bold text-rose-600">
+                {currentUser.bloodGroup || (isBn ? 'নির্ধারিত নয়' : 'Not set')}
+              </span>
             </div>
             <div className="flex justify-between pb-1">
-              <span className="text-slate-500">ঠিকানা:</span>
+              <span className="text-slate-500">{isBn ? 'ঠিকানা:' : 'Address:'}</span>
               <span className="text-right font-medium text-slate-700">{currentUser.address}</span>
             </div>
           </div>
@@ -282,20 +367,37 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onLogout, onNaviga
       {activeModal === 'fees' && (
         <Modal
           isOpen={true}
-          onClose={() => setActiveModal(null)}
+          onClose={() => {
+            setPaymentErrorMsg('');
+            setPaymentSuccessMsg('');
+            setActiveModal(null);
+          }}
           title={isBn ? 'চাঁদা ও অনুদান পরিশোধ (বিকাশ / নগদ)' : 'Membership Dues & Online Pay'}
           maxWidth="md"
         >
           <div className="space-y-4 text-xs">
             <div className="p-3 bg-emerald-50 rounded-2xl text-emerald-950 border border-emerald-200 flex items-center justify-between">
               <div>
-                <span className="font-bold block text-emerald-900">চলতি অর্থবছর ২০২৬:</span>
-                <span>১০টি মাসের চাঁদা পরিশোধিত • বকেয়া ২ মাস</span>
+                <span className="font-bold block text-emerald-900">
+                  {isBn ? 'চলতি সদস্য চাঁদার অবস্থা:' : 'Current Fee Status:'}
+                </span>
+                <span>
+                  {currentUser.stats?.feePayments
+                    ? (isBn ? `পরিশোধিত রেকর্ড: ${currentUser.stats.feePayments}` : `Recorded: ${currentUser.stats.feePayments}`)
+                    : (isBn ? 'অনলাইনে চাঁদা পরিশোধ করে কোষাধ্যক্ষের যাচাইয়ের জন্য পাঠান।' : 'Submit payment proof below for Treasurer verification.')}
+                </span>
               </div>
-              <span className="px-2.5 py-1 bg-emerald-600 text-white font-bold rounded-xl text-[11px]">
-                ১০ / ১২
+              <span className="px-2.5 py-1 bg-emerald-600 text-white font-bold rounded-xl text-[11px] shrink-0">
+                {currentUser.stats?.feePayments || (isBn ? 'সক্রিয়' : 'Active')}
               </span>
             </div>
+
+            {paymentErrorMsg && (
+              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl font-semibold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{paymentErrorMsg}</span>
+              </div>
+            )}
 
             {paymentSuccessMsg && (
               <div className="p-3 bg-emerald-100 text-emerald-900 rounded-xl font-bold flex items-center gap-2">
@@ -309,17 +411,16 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onLogout, onNaviga
               <div className="flex items-center justify-between">
                 <span className="font-bold text-pink-900 flex items-center gap-1.5">
                   <Smartphone className="w-4 h-4 text-pink-700" />
-                  <span>{isBn ? 'ক্লাবের অফিশিয়াল বিকাশ ও নগদ নম্বর:' : 'Club Official bKash/Nagad:'}</span>
+                  <span>{isBn ? 'ক্লাবের অফিশিয়াল বিকাশ ও নগদ তথ্য:' : 'Club Official bKash/Nagad:'}</span>
                 </span>
                 <span className="text-[10px] bg-pink-200 text-pink-900 px-2 py-0.5 rounded-full font-bold">
-                  Send Money / মার্চেন্ট
+                  Send Money
                 </span>
               </div>
-              <div className="font-mono text-sm font-black text-pink-900 tracking-wider">
-                ০১৭১২-৩৪৫৬৭৮ (সাধারণ সম্পাদক) • ০১৮১৫-০০০০০০ (কোষাধ্যক্ষ)
-              </div>
-              <p className="text-[10px] text-pink-800">
-                টাকা পাঠিয়ে নিচের ফরমে TrxID ও প্রেরক নম্বর সাবমিট করুন। কোষাধ্যক্ষ যাচাই করে আপনার লেজার আপডেট করবেন।
+              <p className="text-[11px] text-pink-900 font-semibold leading-relaxed">
+                {isBn
+                  ? 'ক্লাব কোষাধ্যক্ষের নির্ধারিত নম্বরে টাকা পাঠিয়ে নিচের ফরমে TrxID ও প্রেরক নম্বর সাবমিট করুন। কোষাধ্যক্ষ যাচাই করে লেজার আপডেট করবেন।'
+                  : 'Send funds to the Treasurer official wallet and submit your TrxID below for ledger verification.'}
               </p>
             </div>
 
@@ -351,6 +452,7 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onLogout, onNaviga
                   </label>
                   <input
                     type="number"
+                    min="1"
                     required
                     value={payAmount}
                     onChange={e => setPayAmount(e.target.value)}
@@ -405,24 +507,51 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onLogout, onNaviga
         <Modal
           isOpen={true}
           onClose={() => setActiveModal(null)}
-          title={isBn ? 'অংশগ্রহণের ইতিহাস' : 'Participation History'}
+          title={isBn ? 'অংশগ্রহণের ইতিহাস ও অর্জন' : 'Participation History & Achievements'}
           maxWidth="sm"
         >
           <div className="space-y-3 text-xs">
-            <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 space-y-1">
-              <span className="font-bold text-purple-950 block">ক্লাব কার্যক্রমে সক্রিয় উপস্থিতি:</span>
-              <p className="text-slate-600">১৫টি নির্বাহী সভা ও ৮টি সামাজিক কল্যাণ প্রকল্পে সরাসরি অংশগ্রহণ।</p>
-            </div>
-            <div className="space-y-2">
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between">
-                <span className="font-semibold text-slate-800">বৃক্ষরোপণ কর্মসূচি ২০২৫</span>
-                <span className="text-[10px] text-emerald-600 font-bold bg-emerald-100 px-2 py-0.5 rounded-full">সম্মাননা</span>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 text-center">
+                <span className="text-[10px] text-purple-700 font-bold block">
+                  {isBn ? 'সভা উপস্থিতি' : 'Meetings'}
+                </span>
+                <span className="text-lg font-black text-purple-950 font-mono">
+                  {currentUser.stats?.meetingsAttended ?? 0}
+                </span>
               </div>
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between">
-                <span className="font-semibold text-slate-800">বার্ষিক ক্রিকেট টুর্নামেন্ট ২০২৪</span>
-                <span className="text-[10px] text-blue-600 font-bold bg-blue-100 px-2 py-0.5 rounded-full">রানার্সআপ</span>
+              <div className="p-3 bg-blue-50 rounded-xl border border-blue-200 text-center">
+                <span className="text-[10px] text-blue-700 font-bold block">
+                  {isBn ? 'কার্যক্রমে অংশগ্রহণ' : 'Activities'}
+                </span>
+                <span className="text-lg font-black text-blue-950 font-mono">
+                  {currentUser.stats?.activitiesCount ?? 0}
+                </span>
               </div>
             </div>
+
+            {currentUser.achievements && currentUser.achievements.length > 0 ? (
+              <div className="space-y-2">
+                <span className="text-[11px] font-bold text-slate-500 block">
+                  {isBn ? 'সম্মাননা ও অর্জন:' : 'Achievements:'}
+                </span>
+                {currentUser.achievements.map((ach, idx) => (
+                  <div
+                    key={idx}
+                    className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 flex items-center gap-2 text-amber-950 font-semibold"
+                  >
+                    <Award className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>{ach}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 text-center text-slate-500">
+                {isBn
+                  ? 'এখনও কোনো আনুষ্ঠানিক সম্মাননা বা কার্যক্রমের রেকর্ড যুক্ত করা হয়নি।'
+                  : 'No recorded achievements or event history yet.'}
+              </div>
+            )}
           </div>
         </Modal>
       )}
@@ -437,7 +566,7 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onLogout, onNaviga
         >
           <div className="space-y-3 text-xs">
             <label className="flex items-center justify-between p-2 rounded-xl bg-slate-50 cursor-pointer">
-              <span>জরুরি সভার নোটিফিকেশন</span>
+              <span>{isBn ? 'জরুরি সভার নোটিফিকেশন' : 'Urgent Meeting Notifications'}</span>
               <input
                 type="checkbox"
                 checked={notifSound}
@@ -447,7 +576,7 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onLogout, onNaviga
             </label>
 
             <label className="flex items-center justify-between p-2 rounded-xl bg-slate-50 cursor-pointer">
-              <span>ইমেইলে বার্ষিক অনুষ্ঠান ও নোটিশ আপডেট</span>
+              <span>{isBn ? 'ইমেইলে বার্ষিক অনুষ্ঠান ও নোটিশ আপডেট' : 'Email Notice Updates'}</span>
               <input
                 type="checkbox"
                 checked={notifEmail}
@@ -463,35 +592,71 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onLogout, onNaviga
       {activeModal === 'password' && (
         <Modal
           isOpen={true}
-          onClose={() => setActiveModal(null)}
+          onClose={closePasswordModal}
           title={isBn ? 'পাসওয়ার্ড পরিবর্তন' : 'Change Password'}
           maxWidth="sm"
         >
           <div className="space-y-3 text-xs">
-            {passwordSuccessMsg ? (
+            {!hasPasswordProvider ? (
+              <div className="p-3.5 bg-blue-50 border border-blue-200 text-blue-900 rounded-xl space-y-1.5 leading-relaxed">
+                <p className="font-bold">
+                  {isBn ? 'Google সাইন-ইন অ্যাকাউন্ট' : 'Google Sign-In Account'}
+                </p>
+                <p>
+                  {isBn
+                    ? 'আপনার অ্যাকাউন্টটি Google লগইনের মাধ্যমে যুক্ত। পাসওয়ার্ড বা নিরাপত্তা সেটিংস আপনার Google Account থেকেই পরিচালিত হয়।'
+                    : 'This account uses Google Sign-In. Manage your password directly through your Google Account security settings.'}
+                </p>
+              </div>
+            ) : passwordSuccessMsg ? (
               <div className="p-3 bg-emerald-100 text-emerald-900 rounded-xl font-bold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
                 <span>{passwordSuccessMsg}</span>
               </div>
             ) : (
-              <>
-                <input type="password" placeholder="বর্তমান পাসওয়ার্ড" className="w-full px-3 py-2 border rounded-xl" />
-                <input type="password" placeholder="নতুন পাসওয়ার্ড" className="w-full px-3 py-2 border rounded-xl" />
-                <input type="password" placeholder="নতুন পাসওয়ার্ড নিশ্চিতকরণ" className="w-full px-3 py-2 border rounded-xl" />
+              <form onSubmit={handlePasswordChange} className="space-y-3">
+                {passwordErrorMsg && (
+                  <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl font-medium flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>{passwordErrorMsg}</span>
+                  </div>
+                )}
+
+                <input
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={e => setCurrentPassword(e.target.value)}
+                  placeholder={isBn ? 'বর্তমান পাসওয়ার্ড' : 'Current Password'}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPassword}
+                  onChange={e => setNewPassword(e.target.value)}
+                  placeholder={isBn ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)' : 'New Password (min 6 chars)'}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmPassword}
+                  onChange={e => setConfirmPassword(e.target.value)}
+                  placeholder={isBn ? 'নতুন পাসওয়ার্ড নিশ্চিতকরণ' : 'Confirm New Password'}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                />
                 <button
-                  type="button"
-                  onClick={() => {
-                    setPasswordSuccessMsg(isBn ? 'পাসওয়ার্ড সফলভাবে পরিবর্তিত হয়েছে!' : 'Password updated!');
-                    setTimeout(() => {
-                      setPasswordSuccessMsg('');
-                      setActiveModal(null);
-                    }, 2000);
-                  }}
-                  className="w-full py-2 bg-blue-700 hover:bg-blue-800 text-white font-bold rounded-xl cursor-pointer"
+                  type="submit"
+                  disabled={isUpdatingPassword}
+                  className="w-full py-2.5 bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 text-white font-bold rounded-xl cursor-pointer flex items-center justify-center gap-2"
                 >
-                  সংরক্ষণ করুন
+                  {isUpdatingPassword && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isBn ? 'পাসওয়ার্ড আপডেট করুন' : 'Update Password'}</span>
                 </button>
-              </>
+              </form>
             )}
           </div>
         </Modal>

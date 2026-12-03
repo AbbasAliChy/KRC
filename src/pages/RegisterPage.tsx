@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { ClubLogo } from '../components/common/ClubLogo';
-import { Shield, Clock, CheckCircle2, User, ArrowRight, UserCheck, ArrowLeft, Home } from 'lucide-react';
+import { Shield, Clock, User, ArrowRight, ArrowLeft, Home } from 'lucide-react';
 
 interface RegisterPageProps {
   onSuccessNavigate: (screen: string) => void;
@@ -42,55 +42,55 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
   const [error, setError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
-    if (formData.password && formData.password !== formData.confirmPassword) {
+    if (!formData.password || formData.password.length < 6) {
+      setError(isBn ? 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' : 'Password must be at least 6 characters.');
+      return;
+    }
+
+    if (formData.password !== formData.confirmPassword) {
       setError(isBn ? 'পাসওয়ার্ড দুটি মিলছে না।' : 'Passwords do not match.');
       return;
     }
 
-    // Step 2: Verification transition
     setStep(2);
 
-    setTimeout(async () => {
-      try {
-        // Create pending member in dataService / auth
-        const newMember = await register({
-          fullName: formData.fullName,
-          fullNameEn: formData.fullNameEn || formData.fullName,
-          mobile: formData.mobile,
-          email: formData.email,
-          address: formData.address,
-          addressEn: formData.addressEn,
-          dateOfBirth: formData.dateOfBirth,
-          avatarUrl: formData.avatarUrl,
-          password: formData.password,
-        });
+    try {
+      const newMember = await register({
+        fullName: formData.fullName,
+        fullNameEn: formData.fullNameEn || formData.fullName,
+        mobile: formData.mobile,
+        email: formData.email,
+        address: formData.address,
+        addressEn: formData.addressEn,
+        dateOfBirth: formData.dateOfBirth,
+        avatarUrl: formData.avatarUrl,
+        password: formData.password,
+      });
 
-        setRegisteredMember({
-          name: newMember.fullName,
-          memberId: newMember.memberId,
-          avatarUrl: newMember.avatarUrl,
-        });
+      setRegisteredMember({
+        name: newMember.fullName,
+        memberId: newMember.memberId,
+        avatarUrl: newMember.avatarUrl,
+      });
 
-        // Step 3: Pending approval state
-        setStep(3);
-      } catch (err: unknown) {
-        setStep(1);
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes('email-already-in-use')) {
-          setError(isBn ? 'এই ইমেইলটি ইতিমধ্যে ব্যবহার করা হয়েছে। অনুগ্রহ করে লগইন করুন।' : 'This email is already registered. Please sign in.');
-        } else if (msg.includes('weak-password')) {
-          setError(isBn ? 'পাসওয়ার্ডটি দুর্বল। কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড ব্যবহার করুন।' : 'Password is too weak. Please use at least 6 characters.');
-        } else if (msg.includes('invalid-email')) {
-          setError(isBn ? 'ইমেইল ফরম্যাট সঠিক নয়।' : 'Invalid email address.');
-        } else {
-          setError(msg || (isBn ? 'নিবন্ধন ব্যর্থ হয়েছে।' : 'Registration failed.'));
-        }
+      setStep(3);
+    } catch (err: unknown) {
+      setStep(1);
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('email-already-in-use')) {
+        setError(isBn ? 'এই ইমেইলটি ইতিমধ্যে ব্যবহার করা হয়েছে। অনুগ্রহ করে লগইন করুন।' : 'This email is already registered. Please sign in.');
+      } else if (msg.includes('weak-password')) {
+        setError(isBn ? 'পাসওয়ার্ডটি দুর্বল। কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড ব্যবহার করুন।' : 'Password is too weak. Please use at least 6 characters.');
+      } else if (msg.includes('invalid-email')) {
+        setError(isBn ? 'ইমেইল ফরম্যাট সঠিক নয়।' : 'Invalid email address.');
+      } else {
+        setError(msg || (isBn ? 'নিবন্ধন ব্যর্থ হয়েছে।' : 'Registration failed.'));
       }
-    }, 1200);
+    }
   };
 
   return (
@@ -343,73 +343,21 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
               </div>
             </div>
 
-            {/* Admin simulation test button */}
             <div className="space-y-2 pt-2">
               <button
-                onClick={() => setStep(4)}
-                className="w-full py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 font-bold text-xs hover:bg-emerald-100 transition flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                type="button"
+                onClick={() => onSuccessNavigate('myProfile')}
+                className="w-full py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs transition cursor-pointer shadow-xs"
               >
-                <UserCheck className="w-4 h-4 text-emerald-600" />
-                <span>{isBn ? '⚡ অ্যাডমিন অনুমোদন সিমুলেট করুন (Test Approve)' : '⚡ Simulate Admin Approval'}</span>
+                {isBn ? 'আমার প্রোফাইলে যান' : 'Go to My Profile'}
               </button>
 
               <button
+                type="button"
                 onClick={() => onSuccessNavigate('home')}
-                className="w-full py-2.5 rounded-xl bg-slate-800 text-white font-semibold text-xs hover:bg-slate-900 transition"
+                className="w-full py-2.5 rounded-xl bg-slate-800 text-white font-semibold text-xs hover:bg-slate-900 transition cursor-pointer"
               >
                 {isBn ? 'হোমে ফিরে যান' : 'Back to Home'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* STEP 4: APPROVED / PROFILE ACCESS (Matching Prototype Screen 4) */}
-        {step === 4 && registeredMember && (
-          <div className="py-6 text-center space-y-6 animate-in zoom-in-95 duration-200">
-            <div className="w-20 h-20 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center shadow-inner">
-              <CheckCircle2 className="w-12 h-12" />
-            </div>
-
-            <div className="space-y-1">
-              <span className="inline-block px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                {isBn ? 'সক্রিয় সদস্য (Active Member)' : 'Active Member'}
-              </span>
-              <h3 className="text-lg font-black text-slate-900">
-                {isBn ? 'সদস্যপদ অনুমোদিত হয়েছে!' : 'Member Approved!'}
-              </h3>
-              <p className="text-xs text-slate-600">
-                {isBn
-                  ? 'আপনার অ্যাকাউন্ট সক্রিয় হয়েছে। সকল ফিচার উন্মুক্ত করা হলো।'
-                  : 'Account has been activated successfully.'}
-              </p>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-900 to-indigo-900 text-white flex items-center gap-4 text-left shadow-lg">
-              <div className="w-14 h-14 rounded-full overflow-hidden border-2 border-amber-400 bg-slate-800 shrink-0">
-                <img src={registeredMember.avatarUrl} alt="" className="w-full h-full object-cover" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-[10px] text-blue-200 uppercase font-semibold">
-                  {isBn ? 'স্বাগতম' : 'Welcome'}
-                </p>
-                <h4 className="font-bold text-sm text-white truncate">{registeredMember.name}</h4>
-                <p className="text-xs font-mono text-amber-300 font-bold">{registeredMember.memberId}</p>
-              </div>
-            </div>
-
-            <div className="space-y-2 pt-2">
-              <button
-                onClick={() => onSuccessNavigate('myProfile')}
-                className="w-full py-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs shadow-md transition cursor-pointer"
-              >
-                {isBn ? 'আমার প্রোফাইলে যান' : 'Go to Profile'}
-              </button>
-
-              <button
-                onClick={() => onSuccessNavigate('home')}
-                className="w-full py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-xs hover:bg-slate-50 transition"
-              >
-                {isBn ? 'হোম ড্যাশবোর্ড' : 'Go to Dashboard'}
               </button>
             </div>
           </div>

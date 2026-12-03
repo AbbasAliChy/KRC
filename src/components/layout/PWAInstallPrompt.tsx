@@ -6,6 +6,7 @@ import { useLanguage } from '../../context/LanguageContext';
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [showManualHint, setShowManualHint] = useState(false);
   const { language } = useLanguage();
   const isBn = language === 'bn';
 
@@ -20,7 +21,7 @@ export const PWAInstallButton: React.FC = () => {
 
   return (
     <>
-      <div className="p-3.5 bg-gradient-to-r from-blue-900 to-indigo-900 rounded-2xl text-white shadow-md border border-blue-700/50">
+      <div className="p-3.5 bg-gradient-to-r from-blue-900 to-indigo-900 rounded-2xl text-white shadow-md border border-blue-700/50 space-y-2">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="p-2 bg-white/10 rounded-xl">
@@ -49,7 +50,7 @@ export const PWAInstallButton: React.FC = () => {
                 if (isInstallable) {
                   await install();
                 } else {
-                  alert(isBn ? 'ব্রাউজার মেনু থেকে "Add to Home Screen" অপশনে চাপ দিন।' : 'Tap "Add to Home Screen" in your browser menu.');
+                  setShowManualHint(prev => !prev);
                 }
               }}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition shadow-xs cursor-pointer shrink-0"
@@ -59,6 +60,14 @@ export const PWAInstallButton: React.FC = () => {
             </button>
           )}
         </div>
+
+        {showManualHint && (
+          <p className="text-[11px] bg-white/10 border border-white/15 rounded-xl px-2.5 py-2 text-amber-200">
+            {isBn
+              ? 'ব্রাউজার মেনু (⋮) থেকে "Add to Home Screen" বা "Install app" নির্বাচন করুন।'
+              : 'Open your browser menu (⋮) and tap "Add to Home Screen" or "Install app".'}
+          </p>
+        )}
       </div>
 
       {showIOSGuide && (

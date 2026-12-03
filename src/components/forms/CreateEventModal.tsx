@@ -2,12 +2,29 @@ import React, { useState } from 'react';
 import { Modal } from '../common/Modal';
 import { ClubEvent, EventStatus } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
+import { isValidHttpUrl } from '../../services/dataService';
 
 interface CreateEventModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSave: (event: Omit<ClubEvent, 'id' | 'participantsCount'>) => void;
 }
+
+const DEFAULT_EVENT_FORM = {
+  title: '',
+  titleEn: '',
+  description: '',
+  descriptionEn: '',
+  date: '',
+  time: '',
+  location: '',
+  locationEn: '',
+  organizer: 'কাঞ্চনা রেনেসাঁ ক্লাব',
+  organizerEn: 'Kanchana Renaissance Club',
+  coverImage: 'https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=800&q=80',
+  status: 'upcoming' as EventStatus,
+  maxParticipants: 100,
+};
 
 export const CreateEventModal: React.FC<CreateEventModalProps> = ({
   isOpen,
@@ -17,43 +34,38 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
   const { language } = useLanguage();
   const isBn = language === 'bn';
 
-  const [formData, setFormData] = useState({
-    title: '',
-    titleEn: '',
-    description: '',
-    descriptionEn: '',
-    date: '',
-    time: '',
-    location: '',
-    locationEn: '',
-    organizer: 'কাঞ্চনা রেনেসাঁ ক্লাব',
-    organizerEn: 'Kanchana Renaissance Club',
-    coverImage: 'https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=800&q=80',
-    status: 'upcoming' as EventStatus,
-    maxParticipants: 100,
-  });
+  const [formData, setFormData] = useState(DEFAULT_EVENT_FORM);
+  const [urlError, setUrlError] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setUrlError('');
     if (!formData.title.trim()) return;
 
+    const trimmedCover = formData.coverImage.trim();
+    if (trimmedCover && !isValidHttpUrl(trimmedCover)) {
+      setUrlError(isBn ? 'কভার ছবির লিংকটি বৈধ https:// URL হতে হবে।' : 'Cover image URL must start with https:// or http://.');
+      return;
+    }
+
     onSave({
-      title: formData.title,
-      titleEn: formData.titleEn || formData.title,
-      description: formData.description,
-      descriptionEn: formData.descriptionEn || formData.description,
-      date: formData.date,
-      dateEn: formData.date,
-      time: formData.time,
-      timeEn: formData.time,
-      location: formData.location,
-      locationEn: formData.locationEn || formData.location,
-      organizer: formData.organizer,
-      organizerEn: formData.organizerEn || formData.organizer,
-      coverImage: formData.coverImage,
+      title: formData.title.trim(),
+      titleEn: formData.titleEn.trim() || formData.title.trim(),
+      description: formData.description.trim(),
+      descriptionEn: formData.descriptionEn.trim() || formData.description.trim(),
+      date: formData.date.trim(),
+      dateEn: formData.date.trim(),
+      time: formData.time.trim(),
+      timeEn: formData.time.trim(),
+      location: formData.location.trim(),
+      locationEn: formData.locationEn.trim() || formData.location.trim(),
+      organizer: formData.organizer.trim(),
+      organizerEn: formData.organizerEn.trim() || formData.organizer.trim(),
+      coverImage: trimmedCover || DEFAULT_EVENT_FORM.coverImage,
       status: formData.status,
       maxParticipants: Number(formData.maxParticipants),
     });
+    setFormData(DEFAULT_EVENT_FORM);
     onClose();
   };
 
@@ -146,6 +158,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
             onChange={e => setFormData({ ...formData, coverImage: e.target.value })}
             className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden font-mono"
           />
+          {urlError && <p className="text-[11px] text-rose-600 mt-1 font-medium">{urlError}</p>}
         </div>
 
         <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">

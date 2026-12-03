@@ -104,7 +104,7 @@ export const DigitalMemberCard: React.FC<DigitalMemberCardProps> = ({ member }) 
                       {isBn ? 'রক্তের গ্রুপ' : 'Blood Group'}
                     </span>
                     <span className="font-bold text-rose-300">
-                      {member.bloodGroup || 'B+'}
+                      {member.bloodGroup || (isBn ? 'নির্ধারিত নয়' : 'N/A')}
                     </span>
                   </div>
                   <div className="col-span-2">

@@ -58,7 +58,7 @@ export const AboutContactPage: React.FC = () => {
 
           <div className="p-2.5 rounded-xl bg-emerald-50 flex items-center gap-2 text-emerald-950">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{isBn ? 'নিবন্ধিত সদস্য: ১৫৬+ জন' : 'Members: 156+'}</span>
+            <span>{isBn ? 'সামাজিক ও স্বেচ্ছাসেবী ক্লাব' : 'Verified Community Club'}</span>
           </div>
         </div>
       </div>

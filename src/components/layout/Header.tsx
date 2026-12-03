@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Menu, Bell, Globe, ChevronDown, Shield, User, LogIn } from 'lucide-react';
+import React from 'react';
+import { Menu, Bell, Globe, User, LogIn } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { ClubLogo } from '../common/ClubLogo';
@@ -20,9 +20,7 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigate,
 }) => {
   const { language, toggleLanguage } = useLanguage();
-  const { currentUser, currentRole, loginAsDemoUser, isDemoMode } = useAuth();
-  const [showRoleMenu, setShowRoleMenu] = useState(false);
-
+  const { currentUser, currentRole } = useAuth();
   const isBn = language === 'bn';
 
   const roleLabels: Record<UserRole, { bn: string; en: string; color: string }> = {

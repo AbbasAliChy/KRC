@@ -57,27 +57,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   onOpenAddTransaction,
 }) => {
   const { language } = useLanguage();
-  const { hasPermission, loginAsDemoUser, currentRole, firebaseUser } = useAuth();
+  const { hasPermission, currentRole } = useAuth();
   const isBn = language === 'bn';
   const [showDatabaseGuide, setShowDatabaseGuide] = useState(false);
-  const [isCopied, setIsCopied] = useState(false);
 
   const pendingMembers = members.filter(m => m.status === 'Pending');
-  const activeMembers = members.filter(m => m.status === 'Active');
 
   const canAccessAdmin = hasPermission(['super_admin', 'admin', 'secretary', 'treasurer']);
 
   const handleExportMembersCsv = () => {
-    const headers = 'ID,সদস্য আইডি,নাম,ইংরেজি নাম,মোবাইল,ইমেইল,রোল,স্ট্যাটাস,রক্তের গ্রুপ,ঠিকানা\n';
-    const rows = members.map(m => 
-      `"${m.id}","${m.memberId}","${m.fullName}","${m.fullNameEn}","${m.mobile}","${m.email}","${m.role}","${m.status}","${m.bloodGroup || ''}","${m.address.replace(/"/g, '""')}"`
-    ).join('\n');
-    const blob = new Blob(['\uFEFF' + headers + rows], { type: 'text/csv;charset=utf-8;' });
+    const csvContent = dataService.exportMembersToCSV(members, currentRole);
+    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `krc_members_list_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleExportFinanceCsv = () => {
@@ -88,6 +84,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     a.href = url;
     a.download = `krc_financial_ledger_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   if (!canAccessAdmin) {
@@ -112,13 +109,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             onClick={() => onNavigate('login')}
             className="w-full py-2 bg-blue-700 hover:bg-blue-800 text-white font-bold rounded-xl transition cursor-pointer shadow-xs"
           >
-            {isBn ? 'লগইন পেজে যান' : 'Go to Login Page'}
-          </button>
-          <button
-            onClick={() => loginAsDemoUser('super_admin')}
-            className="w-full py-1.5 bg-purple-100 hover:bg-purple-200 text-purple-900 font-semibold rounded-xl transition cursor-pointer text-[11px]"
-          >
-            ⚡ {isBn ? 'ডেভেলপার ও সুপার অ্যাডমিন প্রিভিউ' : 'Developer & Super Admin Preview'}
+            {isBn ? 'অফিশিয়াল অ্যাকাউন্টে লগইন করুন' : 'Sign In with Authorized Account'}
           </button>
         </div>
       </div>

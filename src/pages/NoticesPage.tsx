@@ -1,20 +1,20 @@
 import React, { useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
-import { Notice, NoticePriority } from '../types';
+import { Notice } from '../types';
 import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
 import { CreateNoticeModal } from '../components/forms/CreateNoticeModal';
+import { isValidHttpUrl } from '../services/dataService';
 import {
   Pin,
-  Calendar,
   User,
   Paperclip,
   Plus,
   Search,
   Trash2,
-  Share2,
   FileText,
+  CheckCircle2,
 } from 'lucide-react';
 
 interface NoticesPageProps {
@@ -38,8 +38,37 @@ export const NoticesPage: React.FC<NoticesPageProps> = ({
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [selectedNotice, setSelectedNotice] = useState<Notice | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [downloadNote, setDownloadNote] = useState('');
 
   const canManageNotices = hasPermission(['super_admin', 'admin', 'secretary']);
+
+  const handleDownloadAttachment = (notice: Notice) => {
+    if (notice.attachmentUrl && isValidHttpUrl(notice.attachmentUrl)) {
+      const link = document.createElement('a');
+      link.href = notice.attachmentUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.download = notice.attachmentName || 'notice-attachment';
+      link.click();
+    } else {
+      const summary = [
+        notice.title,
+        notice.titleEn,
+        `Published: ${notice.publishDate} (${notice.author})`,
+        '',
+        notice.content,
+      ].join('\n');
+      const blob = new Blob(['\uFEFF' + summary], { type: 'text/plain;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${(notice.attachmentName || notice.id).replace(/\.[^/.]+$/, '')}.txt`;
+      link.click();
+      URL.revokeObjectURL(url);
+    }
+    setDownloadNote(isBn ? 'সংযুক্ত নথি ডাউনলোড সম্পন্ন হয়েছে।' : 'Notice summary downloaded.');
+    setTimeout(() => setDownloadNote(''), 3000);
+  };
 
   const filteredNotices = notices.filter(n => {
     const q = searchQuery.toLowerCase().trim();
@@ -134,7 +163,10 @@ export const NoticesPage: React.FC<NoticesPageProps> = ({
           sortedNotices.map(notice => (
             <div
               key={notice.id}
-              onClick={() => setSelectedNotice(notice)}
+              onClick={() => {
+                setDownloadNote('');
+                setSelectedNotice(notice);
+              }}
               className={`p-4 rounded-2xl border transition shadow-xs hover:shadow-sm cursor-pointer relative ${
                 notice.isPinned
                   ? 'bg-gradient-to-r from-amber-50/70 to-orange-50/40 border-amber-300'
@@ -240,17 +272,25 @@ export const NoticesPage: React.FC<NoticesPageProps> = ({
             </div>
 
             {selectedNotice.attachmentName && (
-              <div className="p-3 rounded-xl border border-blue-200 bg-blue-50/50 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2 text-blue-900 font-semibold truncate">
-                  <FileText className="w-4 h-4 text-blue-700 shrink-0" />
-                  <span className="truncate">{selectedNotice.attachmentName}</span>
+              <div className="p-3 rounded-xl border border-blue-200 bg-blue-50/50 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-blue-900 font-semibold truncate">
+                    <FileText className="w-4 h-4 text-blue-700 shrink-0" />
+                    <span className="truncate">{selectedNotice.attachmentName}</span>
+                  </div>
+                  <button
+                    onClick={() => handleDownloadAttachment(selectedNotice)}
+                    className="px-2.5 py-1 bg-blue-700 text-white font-bold rounded-lg shrink-0 cursor-pointer text-[11px]"
+                  >
+                    {isBn ? 'ডাউনলোড' : 'Download'}
+                  </button>
                 </div>
-                <button
-                  onClick={() => alert(isBn ? 'ফাইল ডাউনলোড শুরু হয়েছে!' : 'Download started!')}
-                  className="px-2.5 py-1 bg-blue-700 text-white font-bold rounded-lg shrink-0 cursor-pointer text-[11px]"
-                >
-                  {isBn ? 'ডাউনলোড' : 'Download'}
-                </button>
+                {downloadNote && (
+                  <p className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>{downloadNote}</span>
+                  </p>
+                )}
               </div>
             )}
           </div>

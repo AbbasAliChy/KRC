@@ -16,40 +16,10 @@ import {
 
 /**
  * Clean production initial state for Kanchana Renaissance Club (KRC)
- * Demo dummy contents have been completely removed.
- * Super Admin / Developer profile configured for abbasalictg01815@gmail.com.
+ * Demo dummy contents and unauthenticated privileged records have been removed.
  */
 
-export const initialMembers: UserProfile[] = [
-  {
-    id: 'dev_abbasalictg',
-    memberId: 'KRC-DEV-001',
-    fullName: 'ইঞ্জিনিয়ার আব্বাস আলী',
-    fullNameEn: 'Engr. Abbas Ali',
-    email: 'abbasalictg01815@gmail.com',
-    mobile: '01815-000000',
-    role: 'super_admin',
-    status: 'Active',
-    avatarUrl: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=400&h=400&q=80',
-    address: 'কাঞ্চনা, সাতকানিয়া, চট্টগ্রাম',
-    addressEn: 'Kanchana, Satkania, Chittagong',
-    dateOfBirth: '১৯৯৫-০১-০১',
-    bloodGroup: 'A+',
-    occupation: 'সফটওয়্যার ডেভেলপার ও ইঞ্জিনিয়ার',
-    occupationEn: 'Software Developer & Engineer',
-    joinedDate: 'অক্টোবর, ২০২৬',
-    joinedDateEn: 'October 2026',
-    designation: 'সিস্টেম ডেভেলপার ও সুপার অ্যাডমিন',
-    designationEn: 'System Developer & Super Admin',
-    stats: {
-      meetingsAttended: 0,
-      activitiesCount: 0,
-      feePayments: '০/১২',
-    },
-    achievements: ['কাঞ্চনা রেনেসাঁ ক্লাব ডিজিটাল প্ল্যাটফর্ম নির্মাতা'],
-    documents: [],
-  },
-];
+export const initialMembers: UserProfile[] = [];
 
 export const initialCommitteeTerms: CommitteeTerm[] = [
   {
@@ -72,8 +42,8 @@ export const initialAlbums: Album[] = [];
 export const initialMeetings: Meeting[] = [];
 
 export const initialFinanceSummary: FinancialSummary = {
-  period: 'অক্টোবর, ২০২৬',
-  periodEn: 'October 2026',
+  period: '২০২৬',
+  periodEn: '2026',
   totalIncome: 0,
   totalExpense: 0,
   balance: 0,
@@ -92,9 +62,9 @@ export const initialDocuments: ClubDocument[] = [
     titleEn: 'KRC Official Constitution & Bylaws',
     category: 'Constitution',
     uploadedDate: 'অক্টোবর, ২০২৬',
-    fileSize: '১.২ MB',
+    fileSize: 'অফিশিয়াল নথি',
     downloadUrl: '#',
-    fileType: 'pdf',
+    fileType: 'doc',
   },
 ];
 

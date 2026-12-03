@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Modal } from '../common/Modal';
 import { UserProfile } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
+import { isValidHttpUrl } from '../../services/dataService';
 
 interface EditProfileModalProps {
   isOpen: boolean;
@@ -17,7 +19,9 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
   onSave,
 }) => {
   const { language } = useLanguage();
+  const { hasPermission } = useAuth();
   const isBn = language === 'bn';
+  const isAdminActor = hasPermission(['super_admin', 'admin']);
 
   const [formData, setFormData] = useState({
     fullName: member.fullName,
@@ -25,14 +29,53 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
     mobile: member.mobile,
     email: member.email,
     address: member.address,
-    bloodGroup: member.bloodGroup || 'B+',
+    bloodGroup: member.bloodGroup || '',
     occupation: member.occupation || '',
     avatarUrl: member.avatarUrl,
   });
+  const [urlError, setUrlError] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setFormData({
+        fullName: member.fullName,
+        fullNameEn: member.fullNameEn,
+        mobile: member.mobile,
+        email: member.email,
+        address: member.address,
+        bloodGroup: member.bloodGroup || '',
+        occupation: member.occupation || '',
+        avatarUrl: member.avatarUrl,
+      });
+      setUrlError('');
+    }
+  }, [isOpen, member]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave(formData);
+    setUrlError('');
+
+    const trimmedUrl = formData.avatarUrl.trim();
+    if (trimmedUrl && !isValidHttpUrl(trimmedUrl)) {
+      setUrlError(isBn ? 'অনুগ্রহ করে বৈধ https:// ছবির লিংক দিন।' : 'Please enter a valid https:// image URL.');
+      return;
+    }
+
+    const payload: Partial<UserProfile> = {
+      fullName: formData.fullName.trim(),
+      fullNameEn: formData.fullNameEn.trim(),
+      mobile: formData.mobile.trim(),
+      address: formData.address.trim(),
+      bloodGroup: formData.bloodGroup || undefined,
+      occupation: formData.occupation.trim() || undefined,
+      avatarUrl: trimmedUrl || member.avatarUrl,
+    };
+
+    if (isAdminActor && formData.email.trim()) {
+      payload.email = formData.email.trim();
+    }
+
+    onSave(payload);
     onClose();
   };
 
@@ -78,6 +121,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
             <input
               type="tel"
               required
+              minLength={5}
               value={formData.mobile}
               onChange={e => setFormData({ ...formData, mobile: e.target.value })}
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden font-mono"
@@ -93,6 +137,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
               onChange={e => setFormData({ ...formData, bloodGroup: e.target.value })}
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden bg-white"
             >
+              <option value="">{isBn ? 'নির্ধারিত নয়' : 'Not set'}</option>
               {['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'].map(bg => (
                 <option key={bg} value={bg}>
                   {bg}
@@ -108,10 +153,18 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
           </label>
           <input
             type="email"
+            disabled={!isAdminActor}
             value={formData.email}
             onChange={e => setFormData({ ...formData, email: e.target.value })}
-            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden font-mono"
+            className={`w-full px-3 py-2 text-xs border border-slate-300 rounded-xl font-mono ${
+              !isAdminActor ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'focus:ring-2 focus:ring-blue-500 focus:outline-hidden'
+            }`}
           />
+          {!isAdminActor && (
+            <p className="text-[10px] text-slate-400 mt-1">
+              {isBn ? 'নিরাপত্তার স্বার্থে নিবন্ধিত ইমেইল পরিবর্তনযোগ্য নয়।' : 'Login email cannot be changed directly.'}
+            </p>
+          )}
         </div>
 
         <div>
@@ -140,7 +193,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
         <div>
           <label className="block text-xs font-semibold text-slate-700 mb-1">
-            {isBn ? 'প্রোফাইল ছবির লিংক (Image URL)' : 'Profile Photo URL'}
+            {isBn ? 'প্রোফাইল ছবির লিংক (https:// URL)' : 'Profile Photo URL (https://)'}
           </label>
           <input
             type="url"
@@ -148,19 +201,20 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
             onChange={e => setFormData({ ...formData, avatarUrl: e.target.value })}
             className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden font-mono"
           />
+          {urlError && <p className="text-[11px] text-rose-600 mt-1 font-medium">{urlError}</p>}
         </div>
 
         <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+            className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
           >
             {isBn ? 'বাতিল' : 'Cancel'}
           </button>
           <button
             type="submit"
-            className="px-5 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-xl shadow-xs transition"
+            className="px-5 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-xl shadow-xs transition cursor-pointer"
           >
             {isBn ? 'সংরক্ষণ করুন' : 'Save Changes'}
           </button>

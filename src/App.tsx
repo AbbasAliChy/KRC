@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { dataService } from './services/dataService';
@@ -51,9 +51,9 @@ import { MyProfilePage } from './pages/MyProfilePage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AboutContactPage } from './pages/AboutContactPage';
 import { BloodBankPage } from './pages/BloodBankPage';
-import { testConnection } from './lib/firebase';
+import { testConnection, getFriendlyErrorMessage } from './lib/firebase';
 
-import { Smartphone, Monitor } from 'lucide-react';
+import { Smartphone, Monitor, AlertCircle, CheckCircle2, X } from 'lucide-react';
 
 type ScreenName =
   | 'splash'
@@ -82,9 +82,19 @@ type ScreenName =
   | 'about'
   | 'contact';
 
+const EMPTY_FINANCE_SUMMARY: FinancialSummary = {
+  period: '২০২৬',
+  periodEn: '2026',
+  totalIncome: 0,
+  totalExpense: 0,
+  balance: 0,
+  incomeCategories: [],
+  expenseCategories: [],
+};
+
 function MainAppContent() {
   const { language } = useLanguage();
-  const { currentUser, currentRole, logout } = useAuth();
+  const { currentUser, currentRole, firebaseUser, logout } = useAuth();
   const isBn = language === 'bn';
 
   useEffect(() => {
@@ -99,75 +109,91 @@ function MainAppContent() {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isMobileFrameView, setIsMobileFrameView] = useState(true);
+  const [toast, setToast] = useState<{ type: 'error' | 'success' | 'info'; message: string } | null>(null);
+
+  const showToast = useCallback((type: 'error' | 'success' | 'info', message: string) => {
+    setToast({ type, message });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   // Quick Action Modals from Admin
   const [isCreateNoticeOpen, setIsCreateNoticeOpen] = useState(false);
   const [isCreateEventOpen, setIsCreateEventOpen] = useState(false);
   const [isAddTransactionOpen, setIsAddTransactionOpen] = useState(false);
 
-  // Reactive Data State loaded from dataService
+  // Reactive Data State loaded from cloud-synced dataService
   const [members, setMembers] = useState<UserProfile[]>([]);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [events, setEvents] = useState<ClubEvent[]>([]);
   const [albums, setAlbums] = useState<Album[]>([]);
   const [sports, setSports] = useState<SportsCompetition[]>([]);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
-  const emptyFinanceSummary: FinancialSummary = {
-    period: '২০২৬',
-    periodEn: '2026',
-    totalIncome: 0,
-    totalExpense: 0,
-    balance: 0,
-    incomeCategories: [],
-    expenseCategories: [],
-  };
-
-  const [financeSummary, setFinanceSummary] = useState<FinancialSummary>(() => {
-    try {
-      return dataService.getFinanceSummary(currentRole);
-    } catch {
-      return emptyFinanceSummary;
-    }
-  });
+  const [financeSummary, setFinanceSummary] = useState<FinancialSummary>(EMPTY_FINANCE_SUMMARY);
   const [transactions, setTransactions] = useState<FinancialTransaction[]>([]);
   const [activities, setActivities] = useState<ClubActivity[]>([]);
   const [documents, setDocuments] = useState<ClubDocument[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  // Reload all reactive data
-  const refreshData = async () => {
-    try {
-      const memberList = await dataService.getMembers();
-      setMembers(memberList);
-    } catch {
-      setMembers(dataService.getMembersSync());
-    }
+
+  // Reload all reactive data from Firestore + local cache
+  const refreshData = useCallback(async () => {
+    const uid = firebaseUser?.uid;
+
+    // Immediate local cache hydration for responsive rendering
     setNotices(dataService.getNotices());
     setEvents(dataService.getEvents());
     setAlbums(dataService.getAlbums());
     setSports(dataService.getSports());
     setMeetings(dataService.getMeetings());
+    setActivities(dataService.getActivities());
+    setDocuments(dataService.getDocuments());
+    setNotifications(dataService.getNotifications());
+
+    if (uid) {
+      setMembers(dataService.getMembersSync());
+    } else {
+      setMembers([]);
+    }
+
+    // Parallel cloud synchronization
+    const [cloudNotices, cloudEvents, cloudAlbums, cloudMeetings, cloudMembers] = await Promise.all([
+      dataService.fetchNotices(),
+      dataService.fetchEvents(uid),
+      dataService.fetchAlbums(),
+      dataService.fetchMeetings(),
+      uid ? dataService.getMembers(currentRole, uid) : Promise.resolve([]),
+    ]);
+
+    setNotices(cloudNotices);
+    setEvents(cloudEvents);
+    setAlbums(cloudAlbums);
+    setMeetings(cloudMeetings);
+    setMembers(cloudMembers);
 
     // Only load finance data for authorized roles
-    if (['treasurer', 'admin', 'super_admin'].includes(currentRole)) {
+    if (uid && ['treasurer', 'admin', 'super_admin'].includes(currentRole)) {
       try {
-        setFinanceSummary(dataService.getFinanceSummary(currentRole));
-        setTransactions(dataService.getTransactions(currentRole));
+        const remoteTxs = await dataService.fetchTransactions(currentRole);
+        setTransactions(remoteTxs);
+        setFinanceSummary(dataService.computeFinanceSummary(remoteTxs));
       } catch (e) {
         console.warn('Finance data restricted:', e);
       }
     } else {
-      setFinanceSummary(emptyFinanceSummary);
+      setFinanceSummary(EMPTY_FINANCE_SUMMARY);
       setTransactions([]);
     }
 
-    setActivities(dataService.getActivities());
-    setDocuments(dataService.getDocuments());
     setNotifications(dataService.getNotifications());
-  };
+  }, [currentRole, firebaseUser?.uid]);
 
   useEffect(() => {
     refreshData();
-  }, [currentRole, currentUser?.id]);
+  }, [refreshData]);
 
   const navigateTo = (newScreen: ScreenName | string, param?: string) => {
     setSelectedParam(param || null);
@@ -175,13 +201,14 @@ function MainAppContent() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Workflow Handlers
+  // Workflow Handlers (zero window.alert, sanitized error display)
   const handleApproveMember = async (id: string) => {
     try {
       await dataService.updateMemberStatus(id, 'Active', currentRole, currentUser?.id);
       await refreshData();
+      showToast('success', isBn ? 'সদস্যপদ সফলভাবে অনুমোদন করা হয়েছে।' : 'Member approved successfully.');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'সদস্য অনুমোদন ব্যর্থ হয়েছে।');
+      showToast('error', getFriendlyErrorMessage(err, isBn ? 'সদস্য অনুমোদন ব্যর্থ হয়েছে।' : 'Approval failed.', isBn));
     }
   };
 
@@ -189,8 +216,9 @@ function MainAppContent() {
     try {
       await dataService.updateMemberStatus(id, 'Rejected', currentRole, currentUser?.id);
       await refreshData();
+      showToast('info', isBn ? 'আবেদনটি বাতিল করা হয়েছে।' : 'Application rejected.');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'প্রত্যাখ্যান ব্যর্থ হয়েছে।');
+      showToast('error', getFriendlyErrorMessage(err, isBn ? 'প্রত্যাখ্যান ব্যর্থ হয়েছে।' : 'Rejection failed.', isBn));
     }
   };
 
@@ -198,8 +226,9 @@ function MainAppContent() {
     try {
       await dataService.createNotice(noticeData, currentRole);
       await refreshData();
+      showToast('success', isBn ? 'নতুন নোটিশ প্রকাশিত হয়েছে।' : 'Notice published.');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'নোটিশ তৈরি ব্যর্থ হয়েছে।');
+      showToast('error', getFriendlyErrorMessage(err, isBn ? 'নোটিশ তৈরি ব্যর্থ হয়েছে।' : 'Failed to create notice.', isBn));
     }
   };
 
@@ -207,8 +236,9 @@ function MainAppContent() {
     try {
       await dataService.deleteNotice(id, currentRole);
       await refreshData();
+      showToast('info', isBn ? 'নোটিশ মুছে ফেলা হয়েছে।' : 'Notice deleted.');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'নোটিশ মোছা ব্যর্থ হয়েছে।');
+      showToast('error', getFriendlyErrorMessage(err, isBn ? 'নোটিশ মোছা ব্যর্থ হয়েছে।' : 'Failed to delete notice.', isBn));
     }
   };
 
@@ -217,7 +247,7 @@ function MainAppContent() {
       await dataService.togglePinNotice(id, currentRole);
       await refreshData();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'পিন পরিবর্তন ব্যর্থ হয়েছে।');
+      showToast('error', getFriendlyErrorMessage(err, isBn ? 'পিন পরিবর্তন ব্যর্থ হয়েছে।' : 'Failed to update pin.', isBn));
     }
   };
 
@@ -225,17 +255,24 @@ function MainAppContent() {
     try {
       await dataService.createEvent(eventData, currentRole);
       await refreshData();
+      showToast('success', isBn ? 'নতুন ইভেন্ট প্রকাশিত হয়েছে।' : 'Event published.');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'ইভেন্ট তৈরি ব্যর্থ হয়েছে।');
+      showToast('error', getFriendlyErrorMessage(err, isBn ? 'ইভেন্ট তৈরি ব্যর্থ হয়েছে।' : 'Failed to create event.', isBn));
     }
   };
 
   const handleToggleRSVP = async (eventId: string) => {
+    if (!firebaseUser || !currentUser) {
+      showToast('info', isBn ? 'ইভেন্টে নিবন্ধন করতে অনুগ্রহ করে লগইন করুন।' : 'Please sign in to RSVP for events.');
+      navigateTo('login');
+      return;
+    }
     try {
-      await dataService.toggleEventRSVP(eventId);
+      await dataService.toggleEventRSVP(eventId, firebaseUser.uid, currentUser.fullName);
       await refreshData();
+      showToast('success', isBn ? 'ইভেন্ট অংশগ্রহণ আপডেট হয়েছে।' : 'Event RSVP updated.');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'RSVP ব্যর্থ হয়েছে।');
+      showToast('error', getFriendlyErrorMessage(err, isBn ? 'RSVP ব্যর্থ হয়েছে।' : 'RSVP update failed.', isBn));
     }
   };
 
@@ -243,23 +280,25 @@ function MainAppContent() {
     try {
       await dataService.addTransaction(txData, currentRole);
       await refreshData();
+      showToast('success', isBn ? 'আর্থিক লেনদেন সংরক্ষণ করা হয়েছে।' : 'Transaction recorded.');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'লেনদেন এন্ট্রি ব্যর্থ হয়েছে।');
+      showToast('error', getFriendlyErrorMessage(err, isBn ? 'লেনদেন এন্ট্রি ব্যর্থ হয়েছে।' : 'Failed to record transaction.', isBn));
     }
   };
 
-  const handleAddPhotoToAlbum = (photo: { url: string; caption: string; captionEn: string }) => {
+  const handleAddPhotoToAlbum = async (photo: { url: string; caption: string; captionEn: string }) => {
     if (selectedParam) {
       try {
-        dataService.addPhotoToAlbum(selectedParam, photo, currentRole);
-        refreshData();
+        await dataService.addPhotoToAlbum(selectedParam, photo, currentRole);
+        await refreshData();
+        showToast('success', isBn ? 'ছবি অ্যালবামে যুক্ত করা হয়েছে।' : 'Photo added to album.');
       } catch (err: unknown) {
-        alert(err instanceof Error ? err.message : 'ছবি আপলোড ব্যর্থ হয়েছে।');
+        showToast('error', getFriendlyErrorMessage(err, isBn ? 'ছবি আপলোড ব্যর্থ হয়েছে।' : 'Photo upload failed.', isBn));
       }
     }
   };
 
-  const handleCreateAlbum = (
+  const handleCreateAlbum = async (
     title: string,
     titleEn: string,
     category: Album['category'],
@@ -267,20 +306,22 @@ function MainAppContent() {
     coverImage: string
   ) => {
     try {
-      const newAlb = dataService.createAlbum(title, titleEn, category, year, coverImage, currentRole);
-      refreshData();
+      const newAlb = await dataService.createAlbum(title, titleEn, category, year, coverImage, currentRole);
+      await refreshData();
       navigateTo('albumDetail', newAlb.id);
+      showToast('success', isBn ? 'নতুন অ্যালবাম তৈরি হয়েছে।' : 'Album created.');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'অ্যালবাম তৈরি ব্যর্থ হয়েছে।');
+      showToast('error', getFriendlyErrorMessage(err, isBn ? 'অ্যালবাম তৈরি ব্যর্থ হয়েছে।' : 'Album creation failed.', isBn));
     }
   };
 
-  const handleCreateMeeting = (meetingData: Omit<Meeting, 'id'>) => {
+  const handleCreateMeeting = async (meetingData: Omit<Meeting, 'id'>) => {
     try {
-      dataService.createMeeting(meetingData, currentRole);
-      refreshData();
+      await dataService.createMeeting(meetingData, currentRole);
+      await refreshData();
+      showToast('success', isBn ? 'নতুন সভা সংরক্ষণ করা হয়েছে।' : 'Meeting created.');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'সভা আহ্বান ব্যর্থ হয়েছে।');
+      showToast('error', getFriendlyErrorMessage(err, isBn ? 'সভা আহ্বান ব্যর্থ হয়েছে।' : 'Failed to schedule meeting.', isBn));
     }
   };
 
@@ -289,37 +330,35 @@ function MainAppContent() {
       try {
         await dataService.updateMemberProfile({ id: selectedParam, ...updated }, currentRole, currentUser?.id);
         await refreshData();
+        showToast('success', isBn ? 'প্রোফাইল সফলভাবে আপডেট হয়েছে।' : 'Profile updated.');
       } catch (err: unknown) {
-        alert(err instanceof Error ? err.message : 'প্রোফাইল আপডেট ব্যর্থ হয়েছে।');
+        showToast('error', getFriendlyErrorMessage(err, isBn ? 'প্রোফাইল আপডেট ব্যর্থ হয়েছে।' : 'Profile update failed.', isBn));
       }
     }
   };
 
   const handleMarkAllNotificationsRead = () => {
     dataService.markNotificationsAsRead();
-    refreshData();
+    setNotifications(dataService.getNotifications());
   };
 
-  // Determine unread notifications count
   const unreadCount = notifications.filter(n => !n.isRead).length;
 
-  // Selected item lookup
   const selectedMember = selectedParam
-    ? dataService.getMemberById(selectedParam) || members[0]
+    ? members.find(m => m.id === selectedParam || m.memberId === selectedParam) || dataService.getMemberById(selectedParam) || members[0]
     : members[0];
 
   const selectedEvent = selectedParam
-    ? dataService.getEventById(selectedParam) || events[0]
+    ? events.find(e => e.id === selectedParam) || dataService.getEventById(selectedParam) || events[0]
     : events[0];
 
   const selectedAlbum = selectedParam
-    ? dataService.getAlbumById(selectedParam) || albums[0]
+    ? albums.find(a => a.id === selectedParam) || dataService.getAlbumById(selectedParam) || albums[0]
     : albums[0];
 
   const committeeTerms = dataService.getCommitteeTerms();
   const currentCommitteeTerm = committeeTerms.find(t => t.isCurrent) || committeeTerms[0];
 
-  // If on splash screen
   if (screen === 'splash') {
     return (
       <SplashPage
@@ -335,7 +374,6 @@ function MainAppContent() {
     );
   }
 
-  // If on onboarding screen
   if (screen === 'onboarding') {
     return (
       <OnboardingPage
@@ -347,7 +385,6 @@ function MainAppContent() {
     );
   }
 
-  // If on dedicated login screen
   if (screen === 'login') {
     return (
       <LoginPage
@@ -358,7 +395,6 @@ function MainAppContent() {
     );
   }
 
-  // If on dedicated register screen
   if (screen === 'register') {
     return (
       <RegisterPage
@@ -372,7 +408,6 @@ function MainAppContent() {
     );
   }
 
-  // Active Screen Renderer
   const renderScreen = () => {
     switch (screen) {
       case 'home':
@@ -396,11 +431,17 @@ function MainAppContent() {
         );
 
       case 'memberProfile':
-        return (
+        return selectedMember ? (
           <MemberProfilePage
-            member={selectedMember || members[0]}
+            member={selectedMember}
             onBack={() => navigateTo('members')}
             onUpdateMember={handleUpdateMemberProfile}
+          />
+        ) : (
+          <MembersPage
+            members={members}
+            onSelectMember={(id) => navigateTo('memberProfile', id)}
+            onNavigateRegister={() => navigateTo('register')}
           />
         );
 
@@ -433,11 +474,18 @@ function MainAppContent() {
         );
 
       case 'eventDetails':
-        return (
+        return selectedEvent ? (
           <EventDetailsPage
-            event={selectedEvent || events[0]}
+            event={selectedEvent}
             onBack={() => navigateTo('events')}
             onToggleRSVP={handleToggleRSVP}
+          />
+        ) : (
+          <EventsPage
+            events={events}
+            onSelectEvent={(id) => navigateTo('eventDetails', id)}
+            onCreateEvent={handleCreateEvent}
+            onNavigateAnnual={() => navigateTo('annualProgram')}
           />
         );
 
@@ -469,11 +517,17 @@ function MainAppContent() {
         );
 
       case 'albumDetail':
-        return (
+        return selectedAlbum ? (
           <AlbumDetailPage
-            album={selectedAlbum || albums[0]}
+            album={selectedAlbum}
             onBack={() => navigateTo('gallery')}
             onAddPhoto={handleAddPhotoToAlbum}
+          />
+        ) : (
+          <GalleryPage
+            albums={albums}
+            onSelectAlbum={(id) => navigateTo('albumDetail', id)}
+            onCreateAlbum={handleCreateAlbum}
           />
         );
 
@@ -501,13 +555,14 @@ function MainAppContent() {
         return <ActivitiesPage activities={activities} />;
 
       case 'bloodBank':
-        return <BloodBankPage />;
+        return <BloodBankPage onNavigateLogin={() => navigateTo('login')} />;
 
       case 'myProfile':
         return (
           <MyProfilePage
-            onLogout={() => {
-              logout();
+            onLogout={async () => {
+              await logout();
+              dataService.clearAllLocalCache();
               navigateTo('home');
             }}
             onNavigateLogin={() => navigateTo('login')}
@@ -551,7 +606,6 @@ function MainAppContent() {
     <div className="min-h-screen bg-slate-900 sm:bg-gradient-to-b sm:from-slate-950 sm:via-slate-900 sm:to-slate-950 flex flex-col items-center justify-start sm:py-6 sm:px-4">
       <OfflineBanner />
 
-      {/* Frame Container (Smartphone Simulation on Desktop / Full Screen Native on Mobile) */}
       <div
         className={`w-full bg-slate-50 min-h-screen flex flex-col relative transition-all duration-300 ${
           isMobileFrameView
@@ -559,10 +613,8 @@ function MainAppContent() {
             : 'max-w-2xl shadow-md sm:rounded-2xl overflow-hidden'
         }`}
       >
-        {/* Native Mobile Status Bar */}
         <MobileStatusBar />
 
-        {/* Header */}
         <Header
           onOpenDrawer={() => setIsDrawerOpen(true)}
           onOpenNotifications={() => setIsNotificationOpen(true)}
@@ -571,19 +623,48 @@ function MainAppContent() {
           onNavigate={navigateTo}
         />
 
-        {/* Main Body */}
+        {/* Non-blocking In-App Toast Banner */}
+        {toast && (
+          <div className="px-3 pt-2 z-40">
+            <div
+              className={`p-3 rounded-2xl border text-xs font-semibold flex items-start justify-between gap-2 shadow-sm animate-in fade-in duration-150 ${
+                toast.type === 'error'
+                  ? 'bg-rose-50 border-rose-200 text-rose-800'
+                  : toast.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-blue-50 border-blue-200 text-blue-800'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                {toast.type === 'error' ? (
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                )}
+                <span>{toast.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                className="text-slate-400 hover:text-slate-600 p-0.5"
+                aria-label="Dismiss"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         <main className="flex-1 p-3 sm:p-4 pb-20">
           {renderScreen()}
         </main>
 
-        {/* Bottom Navigation */}
         <BottomNav
           currentScreen={screen}
           onNavigate={navigateTo}
           onOpenMore={() => setIsDrawerOpen(true)}
         />
 
-        {/* Drawer Menu (Screen 15) */}
         <DrawerMenu
           isOpen={isDrawerOpen}
           onClose={() => setIsDrawerOpen(false)}
@@ -591,7 +672,6 @@ function MainAppContent() {
           currentScreen={screen}
         />
 
-        {/* Notifications Modal */}
         <NotificationModal
           isOpen={isNotificationOpen}
           onClose={() => setIsNotificationOpen(false)}
@@ -604,7 +684,6 @@ function MainAppContent() {
           }}
         />
 
-        {/* Admin Quick Modals */}
         <CreateNoticeModal
           isOpen={isCreateNoticeOpen}
           onClose={() => setIsCreateNoticeOpen(false)}
@@ -624,7 +703,6 @@ function MainAppContent() {
         />
       </div>
 
-      {/* View Mode Toggle Switcher at Bottom Corner for testing (Responsive vs Mobile frame) */}
       <div className="fixed bottom-3 right-3 z-40 hidden md:block">
         <button
           onClick={() => setIsMobileFrameView(!isMobileFrameView)}

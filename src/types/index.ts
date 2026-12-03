@@ -250,8 +250,16 @@ export interface NotificationItem {
   linkScreen?: string;
 }
 
+export interface EventRsvp {
+  uid: string;
+  eventId: string;
+  memberName: string;
+  createdAt: string;
+}
+
 export interface BloodDonor {
   id: string;
+  ownerUid?: string;
   name: string;
   nameEn?: string;
   bloodGroup: string; // e.g. A+, B+, O+, AB+
@@ -262,4 +270,3 @@ export interface BloodDonor {
   isAvailable: boolean;
   memberId?: string;
 }
-

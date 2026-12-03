@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { ClubLogo } from '../components/common/ClubLogo';
-import { Eye, EyeOff, Lock, User, LogIn, AlertCircle, Sparkles, CheckCircle2, ArrowLeft, Home } from 'lucide-react';
-import { UserRole } from '../types';
+import { Eye, EyeOff, Lock, User, LogIn, AlertCircle, CheckCircle2, ArrowLeft, Home } from 'lucide-react';
 
 interface LoginPageProps {
   onSuccess: () => void;
@@ -13,7 +12,7 @@ interface LoginPageProps {
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegister, onNavigateHome }) => {
   const { language } = useLanguage();
-  const { login, loginAsDemoUser, loginWithGoogle, sendPasswordReset } = useAuth();
+  const { login, loginWithGoogle, sendPasswordReset } = useAuth();
   const isBn = language === 'bn';
 
   const [identifier, setIdentifier] = useState('');
@@ -72,11 +71,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegis
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const handleQuickLogin = (role: UserRole) => {
-    loginAsDemoUser(role);
-    onSuccess();
   };
 
   const handleSendResetCode = async () => {
@@ -298,45 +292,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegis
             </div>
           )}
         </div>
-
-        {/* Collapsible Developer Sandbox Testing Roles */}
-        <details className="pt-2 text-xs text-slate-400 group">
-          <summary className="cursor-pointer hover:text-slate-600 font-medium text-[11px] list-none flex items-center justify-center gap-1">
-            <span>🛠️ {isBn ? 'পরীক্ষামূলক ডেমো লগইন (স্যান্ডবক্স)' : 'Developer Sandbox Testing'}</span>
-          </summary>
-          <div className="mt-2 p-3 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-2">
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('super_admin')}
-                className="p-2 rounded-xl border border-purple-200 bg-purple-50 text-purple-900 font-semibold hover:bg-purple-100 text-left transition cursor-pointer"
-              >
-                ⚡ {isBn ? 'ডেভেলপার ও সুপার অ্যাডমিন' : 'Developer & Super Admin'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('secretary')}
-                className="p-2 rounded-xl border border-blue-200 bg-blue-50 text-blue-900 font-semibold hover:bg-blue-100 text-left transition cursor-pointer"
-              >
-                📝 {isBn ? 'সাধারণ সম্পাদক' : 'Secretary'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('treasurer')}
-                className="p-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 font-semibold hover:bg-emerald-100 text-left transition cursor-pointer"
-              >
-                💰 {isBn ? 'কোষাধ্যক্ষ' : 'Treasurer'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('member')}
-                className="p-2 rounded-xl border border-sky-200 bg-sky-50 text-sky-900 font-semibold hover:bg-sky-100 text-left transition cursor-pointer"
-              >
-                👤 {isBn ? 'সদস্য' : 'Member'}
-              </button>
-            </div>
-          </div>
-        </details>
       </div>
 
       {/* Forgot Password Modal */}

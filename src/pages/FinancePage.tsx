@@ -29,7 +29,7 @@ export const FinancePage: React.FC<FinancePageProps> = ({
   onAddTransaction,
 }) => {
   const { language } = useLanguage();
-  const { hasPermission, loginAsDemoUser, isDemoMode, currentRole } = useAuth();
+  const { hasPermission, currentRole } = useAuth();
   const isBn = language === 'bn';
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -50,29 +50,15 @@ export const FinancePage: React.FC<FinancePageProps> = ({
           </h2>
           <p className="text-xs text-slate-600 leading-relaxed">
             {isBn
-              ? 'ক্লাবের গঠনতন্ত্র ও বিধিমালা অনুযায়ী আর্থিক হিসাব বিবরণী কেবলমাত্র কোষাধ্যক্ষ, সভাপতি ও অনুমোদিত পরিচালনা পর্ষদের জন্য উন্মুক্ত।'
-              : 'Financial records are restricted to the Treasurer and executive board members.'}
+              ? 'ক্লাবের গঠনতন্ত্র ও বিধিমালা অনুযায়ী আর্থিক হিসাব বিবরণী কেবলমাত্র কোষাধ্যক্ষ ও অনুমোদিত প্রশাসকদের জন্য উন্মুক্ত।'
+              : 'Financial records are restricted to the Treasurer and authorized administrators.'}
           </p>
         </div>
 
-        {isDemoMode ? (
-          <div className="p-3 bg-blue-50 rounded-2xl border border-blue-200 text-xs text-blue-900 space-y-2">
-            <p className="font-semibold">
-              {isBn ? 'স্যান্ডবক্স ডেমো মোডে পরীক্ষার জন্য:' : 'Sandbox Demo Mode Testing:'}
-            </p>
-            <button
-              onClick={() => loginAsDemoUser('treasurer')}
-              className="w-full py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl transition cursor-pointer shadow-xs"
-            >
-              💰 {isBn ? 'কোষাধ্যক্ষ (Treasurer) হিসেবে প্রবেশ করুন' : 'Test as Treasurer'}
-            </button>
-          </div>
-        ) : (
-          <div className="p-3 bg-slate-100 rounded-2xl border border-slate-200 text-xs text-slate-700">
-            <span className="font-semibold block text-slate-900">🔒 {isBn ? 'লাইভ প্রোডাকশন মোড' : 'Live Production Mode'}</span>
-            <span>{isBn ? 'আর্থিক তথ্য দেখতে অনুমোদিত কোষাধ্যক্ষ বা অ্যাডমিন অ্যাকাউন্ট প্রয়োজন।' : 'Requires authorized Treasurer or Admin credentials.'}</span>
-          </div>
-        )}
+        <div className="p-3 bg-slate-100 rounded-2xl border border-slate-200 text-xs text-slate-700">
+          <span className="font-semibold block text-slate-900">🔒 {isBn ? 'সুরক্ষিত আর্থিক মডিউল' : 'Protected Finance Module'}</span>
+          <span>{isBn ? 'আর্থিক তথ্য দেখতে অনুমোদিত কোষাধ্যক্ষ বা সুপার অ্যাডমিন অ্যাকাউন্টে সাইন-ইন প্রয়োজন।' : 'Requires authorized Treasurer or Super Admin credentials.'}</span>
+        </div>
       </div>
     );
   }
@@ -105,6 +91,7 @@ export const FinancePage: React.FC<FinancePageProps> = ({
               a.href = url;
               a.download = `krc_finance_${new Date().toISOString().slice(0, 10)}.csv`;
               a.click();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-bold transition shadow-2xs cursor-pointer"
             title={isBn ? 'এক্সেল বা সিএসভি ডাউনলোড' : 'Download Excel/CSV'}

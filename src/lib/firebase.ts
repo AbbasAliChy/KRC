@@ -7,7 +7,11 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
+  sendEmailVerification,
   updateProfile,
+  updatePassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
   User as FirebaseUser,
 } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer, setDoc } from 'firebase/firestore';
@@ -61,13 +65,71 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
       providerInfo: auth.currentUser?.providerData?.map(provider => ({
         providerId: provider.providerId,
         email: provider.email,
-      })) || []
+      })) || [],
     },
     operationType,
-    path
+    path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  console.error('Firestore Error:', errInfo.operationType, errInfo.path, errInfo.error);
   throw new Error(JSON.stringify(errInfo));
+}
+
+/**
+ * Extracts a safe, human-readable message without exposing serialized auth metadata or raw traces to UI.
+ */
+export function getFriendlyErrorMessage(
+  err: unknown,
+  fallbackBn = 'অপারেশনটি সম্পন্ন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।',
+  isBn = true
+): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+
+  // Check if error is serialized FirestoreErrorInfo JSON
+  if (raw.startsWith('{') && raw.includes('"operationType"')) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
+      const inner = (parsed.error || '').toLowerCase();
+      if (inner.includes('permission-denied') || inner.includes('insufficient permissions')) {
+        return isBn
+          ? 'অনুমতি নেই: এই কাজটি করার জন্য আপনার অনুমোদিত অনুমতি বা ভেরিফাইড অ্যাকাউন্ট প্রয়োজন।'
+          : 'Permission denied: You do not have sufficient privileges for this action.';
+      }
+      if (inner.includes('unavailable') || inner.includes('offline')) {
+        return isBn
+          ? 'নেটওয়ার্ক ত্রুটি: সার্ভারে সংযোগ স্থাপন করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন।'
+          : 'Network error: Unable to reach the cloud database.';
+      }
+    } catch {
+      // Ignore JSON parse fallback
+    }
+    return fallbackBn;
+  }
+
+  const lower = raw.toLowerCase();
+  if (lower.includes('permission-denied') || lower.includes('insufficient permissions')) {
+    return isBn
+      ? 'অনুমতি নেই: এই কাজটি করার জন্য আপনার প্রয়োজনীয় অনুমতি নেই।'
+      : 'Permission denied: Insufficient privileges.';
+  }
+  if (lower.includes('invalid-credential') || lower.includes('wrong-password')) {
+    return isBn ? 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।' : 'Invalid email or password.';
+  }
+  if (lower.includes('user-disabled')) {
+    return isBn ? 'এই অ্যাকাউন্টটি সাময়িকভাবে নিষ্ক্রিয় করা হয়েছে।' : 'This account has been disabled.';
+  }
+  if (lower.includes('too-many-requests')) {
+    return isBn ? 'অতিরিক্ত চেষ্টার কারণে সাময়িকভাবে ব্লক করা হয়েছে। কিছুক্ষণ পর চেষ্টা করুন।' : 'Too many attempts. Please try again later.';
+  }
+  if (lower.includes('network-request-failed')) {
+    return isBn ? 'ইন্টারনেট সংযোগ বিচ্ছিন্ন। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।' : 'Network request failed. Check your connection.';
+  }
+  if (lower.includes('requires-recent-login')) {
+    return isBn
+      ? 'নিরাপত্তার স্বার্থে অনুগ্রহ করে লগআউট করে পুনরায় লগইন করার পর পাসওয়ার্ড পরিবর্তন করুন।'
+      : 'Please sign in again before updating your password.';
+  }
+
+  return raw || fallbackBn;
 }
 
 export interface DetailedDiagnosticResult {
@@ -83,14 +145,6 @@ export interface DetailedDiagnosticResult {
   errorMessage?: string;
 }
 
-/**
- * Detailed connectivity diagnostic that strictly differentiates:
- * 1. Configured state
- * 2. Auth service state
- * 3. Network availability
- * 4. Firestore connection success
- * 5. Security rule denial (Permission Denied)
- */
 export async function diagnoseFirebaseConnection(): Promise<DetailedDiagnosticResult> {
   const start = performance.now();
   const isConfigured = Boolean(firebaseConfig.projectId && firebaseConfig.apiKey && firebaseConfig.firestoreDatabaseId);
@@ -123,7 +177,7 @@ export async function diagnoseFirebaseConnection(): Promise<DetailedDiagnosticRe
       projectId: firebaseConfig.projectId,
       databaseId: firebaseConfig.firestoreDatabaseId,
       statusText: 'ডিভাইসটি বর্তমানে অফলাইনে রয়েছে। ইন্টারনেট সংযোগ পরীক্ষা করুন।',
-      errorMessage: 'Network is offline (navigator.onLine is false).',
+      errorMessage: 'Network is offline.',
     };
   }
 
@@ -145,7 +199,6 @@ export async function diagnoseFirebaseConnection(): Promise<DetailedDiagnosticRe
     const latencyMs = Math.round(performance.now() - start);
     const msg = error instanceof Error ? error.message : String(error);
 
-    // Permission denied: Cloud database reachable, but security rules rejected operation
     if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
       return {
         isConfigured: true,
@@ -161,7 +214,6 @@ export async function diagnoseFirebaseConnection(): Promise<DetailedDiagnosticRe
       };
     }
 
-    // Offline / client connection failure
     if (msg.includes('the client is offline') || msg.includes('unavailable') || msg.includes('failed-precondition')) {
       return {
         isConfigured: true,
@@ -177,7 +229,6 @@ export async function diagnoseFirebaseConnection(): Promise<DetailedDiagnosticRe
       };
     }
 
-    // Document not found is normal for fresh test doc and means server answered!
     if (msg.includes('not-found') || msg.includes('No document to update')) {
       return {
         isConfigured: true,
@@ -217,13 +268,8 @@ export async function testConnection(): Promise<boolean> {
 // ==========================================
 
 export async function signInWithGoogle(): Promise<FirebaseUser | null> {
-  try {
-    const result = await signInWithPopup(auth, googleProvider);
-    return result.user;
-  } catch (error) {
-    console.error('Google Sign In failed:', error);
-    throw error;
-  }
+  const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
 }
 
 export async function signInWithEmail(email: string, pass: string): Promise<FirebaseUser> {
@@ -244,6 +290,13 @@ export async function registerWithEmail(
       console.warn('Could not update display name:', e);
     }
   }
+  if (userCredential.user && !userCredential.user.emailVerified) {
+    try {
+      await sendEmailVerification(userCredential.user);
+    } catch (e) {
+      console.warn('Verification email could not be sent:', e);
+    }
+  }
   return userCredential.user;
 }
 
@@ -251,13 +304,22 @@ export async function resetPassword(email: string): Promise<void> {
   await sendPasswordResetEmail(auth, email.trim());
 }
 
-export async function logOutFirebase(): Promise<void> {
-  try {
-    await fbSignOut(auth);
-  } catch (error) {
-    console.error('Logout error:', error);
-    throw error;
+export async function changePasswordWithReauth(currentPass: string, newPass: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('পাসওয়ার্ড পরিবর্তনের জন্য অনুগ্রহ করে প্রথমে ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।');
   }
+  const hasPasswordProvider = user.providerData.some(p => p.providerId === 'password');
+  if (!hasPasswordProvider) {
+    throw new Error('আপনি Google অ্যাকাউন্ট দিয়ে লগইন করেছেন। Google অ্যাকাউন্টের পাসওয়ার্ড Google সেটিংস থেকে পরিবর্তন করুন।');
+  }
+  const credential = EmailAuthProvider.credential(user.email, currentPass);
+  await reauthenticateWithCredential(user, credential);
+  await updatePassword(user, newPass);
+}
+
+export async function logOutFirebase(): Promise<void> {
+  await fbSignOut(auth);
 }
 
 export async function ensureAdminRecord(uid: string, email: string): Promise<void> {

@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { Album } from '../types';
-import { Image as ImageIcon, Plus, Folder, Calendar } from 'lucide-react';
+import { isValidHttpUrl } from '../services/dataService';
+import { Plus } from 'lucide-react';
 import { Modal } from '../components/common/Modal';
 
 interface GalleryPageProps {
@@ -10,6 +11,8 @@ interface GalleryPageProps {
   onSelectAlbum: (albumId: string) => void;
   onCreateAlbum: (title: string, titleEn: string, category: Album['category'], year: string, coverImage: string) => void;
 }
+
+const DEFAULT_COVER = 'https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=800&q=80';
 
 export const GalleryPage: React.FC<GalleryPageProps> = ({
   albums,
@@ -26,7 +29,8 @@ export const GalleryPage: React.FC<GalleryPageProps> = ({
   const [newTitleEn, setNewTitleEn] = useState('');
   const [newCategory, setNewCategory] = useState<Album['category']>('Annual Program');
   const [newYear, setNewYear] = useState('2026');
-  const [newCover, setNewCover] = useState('https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=800&q=80');
+  const [newCover, setNewCover] = useState(DEFAULT_COVER);
+  const [coverError, setCoverError] = useState('');
 
   const canManage = hasPermission(['super_admin', 'admin', 'secretary']);
 
@@ -40,10 +44,17 @@ export const GalleryPage: React.FC<GalleryPageProps> = ({
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
+    setCoverError('');
     if (!newTitle.trim()) return;
-    onCreateAlbum(newTitle, newTitleEn || newTitle, newCategory, newYear, newCover);
+    const trimmedCover = newCover.trim();
+    if (trimmedCover && !isValidHttpUrl(trimmedCover)) {
+      setCoverError(isBn ? 'বৈধ https:// কভার ইমেজ লিংক দিন।' : 'Enter a valid https:// cover image URL.');
+      return;
+    }
+    onCreateAlbum(newTitle.trim(), newTitleEn.trim() || newTitle.trim(), newCategory, newYear.trim() || '2026', trimmedCover || DEFAULT_COVER);
     setIsCreateModalOpen(false);
     setNewTitle('');
+    setNewTitleEn('');
   };
 
   return (
@@ -185,6 +196,19 @@ export const GalleryPage: React.FC<GalleryPageProps> = ({
                 onChange={e => setNewYear(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"
               />
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">
+                {isBn ? 'কভার ছবির লিংক (https:// URL)' : 'Cover Image URL (https://)'}
+              </label>
+              <input
+                type="url"
+                value={newCover}
+                onChange={e => setNewCover(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"
+              />
+              {coverError && <p className="text-[11px] text-rose-600 mt-1 font-medium">{coverError}</p>}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">

@@ -32,69 +32,26 @@ export const AlbumDetailPage: React.FC<AlbumDetailPageProps> = ({
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
 
-  // If album photos array has few, provide fallback sample photos so the grid looks full and beautiful
-  const displayPhotos = album.photos.length > 0 ? album.photos : [
-    {
-      id: 'df1',
-      url: album.coverImage,
-      caption: 'উদ্বোধনী মুহূর্ত ও সমাবেশ',
-      captionEn: 'Inauguration and gathering',
-      uploadedAt: '২৫ ডিসেম্বর',
-    },
-    {
-      id: 'df2',
-      url: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=800&q=80',
-      caption: 'মঞ্চে অতিথিদের বক্তব্য পর্ব',
-      captionEn: 'Guests speech on stage',
-      uploadedAt: '২৫ ডিসেম্বর',
-    },
-    {
-      id: 'df3',
-      url: 'https://images.unsplash.com/photo-1523580494863-6f3031224c94?auto=format&fit=crop&w=800&q=80',
-      caption: 'কৃতি শিক্ষার্থীদের মেডেল ও সনদ প্রদান',
-      captionEn: 'Certificate and medal award ceremony',
-      uploadedAt: '২৫ ডিসেম্বর',
-    },
-    {
-      id: 'df4',
-      url: 'https://images.unsplash.com/photo-1511795409834-ef04bbd61622?auto=format&fit=crop&w=800&q=80',
-      caption: 'কার্যনির্বাহী কমিটির প্রীতি সমাবেশ',
-      captionEn: 'Executive committee cordial gathering',
-      uploadedAt: '২৫ ডিসেম্বর',
-    },
-    {
-      id: 'df5',
-      url: 'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?auto=format&fit=crop&w=800&q=80',
-      caption: 'সন্ধ্যায় মনোজ্ঞ সাংস্কৃতিক সন্ধ্যা',
-      captionEn: 'Evening musical and cultural program',
-      uploadedAt: '২৫ ডিসেম্বর',
-    },
-    {
-      id: 'df6',
-      url: 'https://images.unsplash.com/photo-1464366400600-7168b8af9bc3?auto=format&fit=crop&w=800&q=80',
-      caption: 'উপস্থিত জনতার উচ্ছ্বসিত করতালি',
-      captionEn: 'Audience cheering and applauding',
-      uploadedAt: '২৫ ডিসেম্বর',
-    },
-  ];
+  const canManage = hasPermission(['super_admin', 'admin', 'secretary']);
+  const displayPhotos = album.photos || [];
 
   const handlePrev = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (lightboxIndex !== null) {
+    if (lightboxIndex !== null && displayPhotos.length > 0) {
       setLightboxIndex(lightboxIndex === 0 ? displayPhotos.length - 1 : lightboxIndex - 1);
     }
   };
 
   const handleNext = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (lightboxIndex !== null) {
+    if (lightboxIndex !== null && displayPhotos.length > 0) {
       setLightboxIndex(lightboxIndex === displayPhotos.length - 1 ? 0 : lightboxIndex + 1);
     }
   };
 
   return (
     <div className="space-y-4 pb-20 px-3 sm:px-0 animate-in fade-in duration-150">
-      {/* Header (Matches Prototype Screen 5a) */}
+      {/* Header */}
       <div className="flex items-center justify-between">
         <button
           onClick={onBack}
@@ -109,53 +66,63 @@ export const AlbumDetailPage: React.FC<AlbumDetailPageProps> = ({
         </span>
       </div>
 
-      <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs flex items-center justify-between">
-        <div>
-          <h2 className="text-base sm:text-lg font-black text-slate-900 leading-tight">
+      <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-base sm:text-lg font-black text-slate-900 leading-tight truncate">
             {isBn ? album.title : album.titleEn}
           </h2>
           <span className="text-xs text-slate-500 font-medium">{album.year} • {album.category}</span>
         </div>
 
+        {canManage && (
+          <button
+            onClick={() => setIsUploadModalOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold transition shadow-xs cursor-pointer shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{isBn ? 'ছবি যোগ করুন' : 'Add Photo'}</span>
+          </button>
+        )}
+      </div>
+
+      {/* 3-Column Photo Grid */}
+      {displayPhotos.length === 0 ? (
+        <div className="bg-white rounded-2xl p-8 text-center text-slate-400 border border-slate-200 text-xs font-semibold">
+          {isBn ? 'এই অ্যালবামে এখনও কোনো ছবি যুক্ত হয়নি।' : 'No photos in this album yet.'}
+        </div>
+      ) : (
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+          {displayPhotos.map((photo, index) => (
+            <div
+              key={photo.id || index}
+              onClick={() => setLightboxIndex(index)}
+              className="group relative aspect-square rounded-xl overflow-hidden bg-slate-900 cursor-pointer shadow-xs border border-slate-200/60"
+            >
+              <img
+                src={photo.url}
+                alt={photo.caption}
+                className="w-full h-full object-cover group-hover:scale-108 transition duration-300"
+              />
+              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition"></div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Floating Action Button (+) for uploading photo */}
+      {canManage && (
         <button
           onClick={() => setIsUploadModalOpen(true)}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold transition shadow-xs cursor-pointer"
+          className="fixed bottom-20 right-4 sm:right-8 z-30 w-12 h-12 rounded-full bg-blue-700 hover:bg-blue-800 text-white shadow-xl flex items-center justify-center transition transform hover:scale-110 cursor-pointer"
+          aria-label="Upload Photo"
+          title="Upload Photo"
         >
-          <Plus className="w-4 h-4" />
-          <span>{isBn ? 'ছবি যোগ করুন' : 'Add Photo'}</span>
+          <Plus className="w-6 h-6 stroke-[2.5]" />
         </button>
-      </div>
-
-      {/* 3-Column Photo Grid (Matches Prototype Screen 5a) */}
-      <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-        {displayPhotos.map((photo, index) => (
-          <div
-            key={photo.id || index}
-            onClick={() => setLightboxIndex(index)}
-            className="group relative aspect-square rounded-xl overflow-hidden bg-slate-900 cursor-pointer shadow-xs border border-slate-200/60"
-          >
-            <img
-              src={photo.url}
-              alt={photo.caption}
-              className="w-full h-full object-cover group-hover:scale-108 transition duration-300"
-            />
-            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition"></div>
-          </div>
-        ))}
-      </div>
-
-      {/* Floating Action Button (+) for uploading photo (Matches Prototype Screen 5a) */}
-      <button
-        onClick={() => setIsUploadModalOpen(true)}
-        className="fixed bottom-20 right-4 sm:right-8 z-30 w-12 h-12 rounded-full bg-blue-700 hover:bg-blue-800 text-white shadow-xl flex items-center justify-center transition transform hover:scale-110 cursor-pointer"
-        aria-label="Upload Photo"
-        title="Upload Photo"
-      >
-        <Plus className="w-6 h-6 stroke-[2.5]" />
-      </button>
+      )}
 
       {/* Fullscreen Lightbox Image Viewer */}
-      {lightboxIndex !== null && (
+      {lightboxIndex !== null && displayPhotos[lightboxIndex] && (
         <div
           className="fixed inset-0 z-50 bg-black/95 flex flex-col justify-between p-4 animate-in fade-in"
           onClick={() => setLightboxIndex(null)}

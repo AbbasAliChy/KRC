@@ -41,6 +41,8 @@ export const MemberProfilePage: React.FC<MemberProfilePageProps> = ({
 
   const canEdit =
     currentUser?.id === member.id || hasPermission(['super_admin', 'admin', 'secretary']);
+  const canViewPrivate =
+    currentUser?.id === member.id || hasPermission(['super_admin', 'admin', 'secretary']);
 
   return (
     <div className="space-y-4 pb-20 px-3 sm:px-0 animate-in fade-in duration-150">
@@ -65,7 +67,7 @@ export const MemberProfilePage: React.FC<MemberProfilePageProps> = ({
         )}
       </div>
 
-      {/* Main Profile Header Card (Matches Prototype Screen 2b & 7) */}
+      {/* Main Profile Header Card */}
       <div className="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-sm text-center relative overflow-hidden">
         {/* Decorative Top Accent */}
         <div className="absolute top-0 left-0 right-0 h-2 bg-gradient-to-r from-blue-700 via-indigo-600 to-emerald-600"></div>
@@ -95,14 +97,14 @@ export const MemberProfilePage: React.FC<MemberProfilePageProps> = ({
           </div>
         </div>
 
-        {/* Stats Row (Matches Prototype Screen 7) */}
+        {/* Stats Row */}
         <div className="mt-5 grid grid-cols-3 gap-2 p-3 bg-slate-50 rounded-2xl border border-slate-100 text-center">
           <div>
             <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
               {isBn ? 'সভা উপস্থিতি' : 'Meetings'}
             </span>
             <span className="text-base font-black text-blue-900">
-              {member.stats?.meetingsAttended ?? 15}
+              {member.stats?.meetingsAttended ?? 0}
             </span>
           </div>
 
@@ -111,7 +113,7 @@ export const MemberProfilePage: React.FC<MemberProfilePageProps> = ({
               {isBn ? 'কার্যক্রম' : 'Activities'}
             </span>
             <span className="text-base font-black text-emerald-800">
-              {member.stats?.activitiesCount ?? 8}
+              {member.stats?.activitiesCount ?? 0}
             </span>
           </div>
 
@@ -120,12 +122,12 @@ export const MemberProfilePage: React.FC<MemberProfilePageProps> = ({
               {isBn ? 'চাঁদা পরিশোধ' : 'Fee Dues'}
             </span>
             <span className="text-base font-black text-amber-700 font-mono">
-              {member.stats?.feePayments ?? '১০/১২'}
+              {member.stats?.feePayments || (isBn ? 'নিরীক্ষাধীন' : 'Pending')}
             </span>
           </div>
         </div>
 
-        {/* Sub-tab Navigation (Profile, Digital Card, Documents, Activity) */}
+        {/* Sub-tab Navigation */}
         <div className="mt-5 flex items-center justify-center gap-2 border-t border-slate-100 pt-4">
           <button
             onClick={() => setActiveSubTab('profile')}
@@ -165,7 +167,6 @@ export const MemberProfilePage: React.FC<MemberProfilePageProps> = ({
       {/* SUB-TAB 1: PROFILE DETAILS */}
       {activeSubTab === 'profile' && (
         <div className="space-y-4">
-          {/* Member Details List (Matches Prototype Screen 2b & 7) */}
           <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3.5">
             <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
               {isBn ? 'সদস্য পরিচিতি ও বিবরণ' : 'Membership Details'}
@@ -181,34 +182,55 @@ export const MemberProfilePage: React.FC<MemberProfilePageProps> = ({
               <span className="font-semibold text-slate-800">{isBn ? member.joinedDate : member.joinedDateEn}</span>
             </div>
 
-            <div className="flex items-center justify-between py-1.5 border-b border-slate-100 text-xs">
-              <span className="text-slate-500">{isBn ? 'মোবাইল নম্বর' : 'Mobile'}</span>
-              <a
-                href={`tel:${member.mobile}`}
-                className="font-mono font-bold text-blue-700 hover:underline flex items-center gap-1"
-              >
-                <Phone className="w-3.5 h-3.5" />
-                <span>{member.mobile}</span>
-              </a>
-            </div>
+            {canViewPrivate ? (
+              <>
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100 text-xs">
+                  <span className="text-slate-500">{isBn ? 'মোবাইল নম্বর' : 'Mobile'}</span>
+                  {member.mobile ? (
+                    <a
+                      href={`tel:${member.mobile}`}
+                      className="font-mono font-bold text-blue-700 hover:underline flex items-center gap-1"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>{member.mobile}</span>
+                    </a>
+                  ) : (
+                    <span className="text-slate-400">—</span>
+                  )}
+                </div>
 
-            <div className="flex items-center justify-between py-1.5 border-b border-slate-100 text-xs">
-              <span className="text-slate-500">{isBn ? 'ইমেইল' : 'Email'}</span>
-              <a
-                href={`mailto:${member.email}`}
-                className="font-mono text-slate-700 hover:underline flex items-center gap-1"
-              >
-                <Mail className="w-3.5 h-3.5" />
-                <span>{member.email}</span>
-              </a>
-            </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100 text-xs">
+                  <span className="text-slate-500">{isBn ? 'ইমেইল' : 'Email'}</span>
+                  {member.email ? (
+                    <a
+                      href={`mailto:${member.email}`}
+                      className="font-mono text-slate-700 hover:underline flex items-center gap-1"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>{member.email}</span>
+                    </a>
+                  ) : (
+                    <span className="text-slate-400">—</span>
+                  )}
+                </div>
 
-            <div className="flex items-start justify-between py-1.5 border-b border-slate-100 text-xs">
-              <span className="text-slate-500 shrink-0">{isBn ? 'ঠিকানা' : 'Address'}</span>
-              <span className="text-right text-slate-800 font-medium ml-4">
-                {isBn ? member.address : member.addressEn}
-              </span>
-            </div>
+                <div className="flex items-start justify-between py-1.5 border-b border-slate-100 text-xs">
+                  <span className="text-slate-500 shrink-0">{isBn ? 'ঠিকানা' : 'Address'}</span>
+                  <span className="text-right text-slate-800 font-medium ml-4">
+                    {(isBn ? member.address : member.addressEn) || '—'}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-2 text-xs text-slate-600">
+                <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>
+                  {isBn
+                    ? 'ব্যক্তিগত মোবাইল নম্বর, ইমেইল ও ঠিকানা সুরক্ষিত (শুধু নিজস্ব অ্যাকাউন্ট ও অনুমোদিত প্রশাসকদের জন্য)।'
+                    : 'Contact phone, email, and address are protected (visible only to account owner and administrators).'}
+                </span>
+              </div>
+            )}
 
             {member.occupation && (
               <div className="flex items-center justify-between py-1.5 text-xs">
@@ -220,7 +242,7 @@ export const MemberProfilePage: React.FC<MemberProfilePageProps> = ({
             )}
           </div>
 
-          {/* Committee History (Matches Prototype Screen 2b) */}
+          {/* Committee History */}
           {member.committeeHistory && member.committeeHistory.length > 0 && (
             <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3">
               <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
@@ -278,31 +300,23 @@ export const MemberProfilePage: React.FC<MemberProfilePageProps> = ({
             {isBn ? 'ক্লাব কার্যক্রমে অংশগ্রহণ' : 'Participation History'}
           </h3>
 
-          <div className="space-y-2.5 text-xs">
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
-              <div>
-                <h5 className="font-bold text-emerald-950">সবুজ কাঞ্চনা: বৃক্ষরোপণ কর্মসূচি ২০২৬</h5>
-                <p className="text-[11px] text-emerald-800">স্বেচ্ছাসেবক টিম লিডার</p>
-              </div>
-              <span className="text-[10px] text-emerald-700 font-medium">১২ সেপ্টেম্বর</span>
+          {member.achievements && member.achievements.length > 0 ? (
+            <div className="space-y-2 text-xs">
+              {member.achievements.map((ach, i) => (
+                <div
+                  key={i}
+                  className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2 text-emerald-950 font-semibold"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{ach}</span>
+                </div>
+              ))}
             </div>
-
-            <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between">
-              <div>
-                <h5 className="font-bold text-blue-950">স্বেচ্ছায় রক্তদান ও হেলথ ক্যাম্প</h5>
-                <p className="text-[11px] text-blue-800">রক্তদাতা ও সমন্বয়ক</p>
-              </div>
-              <span className="text-[10px] text-blue-700 font-medium">২০ আগস্ট</span>
+          ) : (
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 text-center text-xs text-slate-500">
+              {isBn ? 'এখনও কোনো রেকর্ডকৃত কার্যক্রম যুক্ত হয়নি।' : 'No recorded club activities yet.'}
             </div>
-
-            <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 flex items-center justify-between">
-              <div>
-                <h5 className="font-bold text-purple-950">ঈদ পুনর্মিলনী ও প্রীতি সম্মেলন</h5>
-                <p className="text-[11px] text-purple-800">আয়োজক কমিটির সদস্য</p>
-              </div>
-              <span className="text-[10px] text-purple-700 font-medium">১২ এপ্রিল</span>
-            </div>
-          </div>
+          )}
         </div>
       )}
 

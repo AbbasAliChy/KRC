@@ -71,7 +71,7 @@ export const DrawerMenu: React.FC<DrawerMenuProps> = ({
       title: isBn ? 'ক্লাব সংগঠন ও নেতৃত্ব' : 'Club Organization',
       items: [
         { id: 'committee', label: isBn ? 'কার্যনির্বাহী কমিটি' : 'Executive Committee', icon: Users2, badge: '২০২৬–২৭' },
-        { id: 'members', label: isBn ? 'সদস্য তালিকা ও ডিরেক্টরি' : 'Members Directory', icon: Users, badge: '১৫৬+' },
+        { id: 'members', label: isBn ? 'সদস্য তালিকা ও ডিরেক্টরি' : 'Members Directory', icon: Users },
         { id: 'meetings', label: isBn ? 'ক্লাবের সভাসমূহ ও বিবরণী' : 'Meetings & Minutes', icon: CalendarCheck },
       ],
     },
