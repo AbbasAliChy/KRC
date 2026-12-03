@@ -1,5 +1,29 @@
 {
   "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin role assignment record separating Admin and Super Admin authority",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "super_admin"] },
+        "updatedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["uid", "email", "role", "updatedAt"]
+    },
+    "MemberIdIndex": {
+      "title": "MemberIdIndex",
+      "description": "Cross-device Member ID uniqueness & email resolution index",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 120 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["memberId", "email", "uid", "updatedAt"]
+    },
     "UserProfile": {
       "title": "UserProfile",
       "description": "Registered member private profile of Kanchana Renaissance Club",
@@ -17,7 +41,7 @@
         "address": { "type": "string", "maxLength": 250 },
         "addressEn": { "type": "string", "maxLength": 250 },
         "dateOfBirth": { "type": "string", "maxLength": 30 },
-        "bloodGroup": { "type": "string", "maxLength": 10 },
+        "bloodGroup": { "type": "string", "maxLength": 20 },
         "occupation": { "type": "string", "maxLength": 100 },
         "occupationEn": { "type": "string", "maxLength": 100 },
         "joinedDate": { "type": "string", "maxLength": 50 },
@@ -29,7 +53,7 @@
     },
     "MemberDirectoryEntry": {
       "title": "MemberDirectoryEntry",
-      "description": "Public/member-visible directory card without private contact PII",
+      "description": "Member-visible directory card without private contact PII",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -38,7 +62,7 @@
         "fullNameEn": { "type": "string", "maxLength": 100 },
         "status": { "type": "string", "enum": ["Pending", "Active", "Rejected", "Suspended", "Former"] },
         "avatarUrl": { "type": "string", "maxLength": 500 },
-        "bloodGroup": { "type": "string", "maxLength": 10 },
+        "bloodGroup": { "type": "string", "maxLength": 20 },
         "joinedDate": { "type": "string", "maxLength": 50 },
         "joinedDateEn": { "type": "string", "maxLength": 50 },
         "designation": { "type": "string", "maxLength": 100 },
@@ -95,7 +119,7 @@
     },
     "EventRsvp": {
       "title": "EventRsvp",
-      "description": "Authenticated member RSVP record for an event",
+      "description": "Authenticated active member RSVP record for an event",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
@@ -126,30 +150,35 @@
     },
     "BloodDonor": {
       "title": "BloodDonor",
-      "description": "Emergency blood donor registry for Kanchana community",
+      "description": "Consent-gated emergency blood donor registry for approved Kanchana club members",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "ownerUid": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "maxLength": 100 },
+        "nameEn": { "type": "string", "maxLength": 100 },
         "bloodGroup": { "type": "string", "enum": ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"] },
         "phone": { "type": "string", "maxLength": 25 },
+        "phoneConsent": { "type": "boolean" },
+        "directoryListed": { "type": "boolean" },
         "location": { "type": "string", "maxLength": 150 },
+        "locationEn": { "type": "string", "maxLength": 150 },
         "lastDonated": { "type": "string", "maxLength": 50 },
         "isAvailable": { "type": "boolean" },
         "memberId": { "type": "string", "maxLength": 30 }
       },
-      "required": ["id", "ownerUid", "name", "bloodGroup", "phone", "location", "isAvailable"]
+      "required": ["id", "ownerUid", "name", "bloodGroup", "phone", "phoneConsent", "directoryListed", "location", "isAvailable"]
     },
     "Meeting": {
       "title": "Meeting",
-      "description": "Club meetings, agendas, and resolutions",
+      "description": "Club meetings, agendas, and resolutions restricted by membership/executive role",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "title": { "type": "string", "maxLength": 200 },
         "titleEn": { "type": "string", "maxLength": 200 },
         "type": { "type": "string", "enum": ["monthly", "executive", "annual_general", "special"] },
+        "visibility": { "type": "string", "enum": ["members", "executive"] },
         "date": { "type": "string", "maxLength": 50 },
         "dateEn": { "type": "string", "maxLength": 50 },
         "time": { "type": "string", "maxLength": 50 },
@@ -161,33 +190,42 @@
         "agendaEn": { "type": "array" },
         "attendeesCount": { "type": "number" }
       },
-      "required": ["id", "title", "type", "date", "time", "location", "status"]
+      "required": ["id", "title", "type", "visibility", "date", "time", "location", "status"]
     },
     "Album": {
       "title": "Album",
-      "description": "Club photo album metadata and photos",
+      "description": "Club photo album metadata and photos with visibility access control",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "title": { "type": "string", "maxLength": 200 },
         "titleEn": { "type": "string", "maxLength": 200 },
         "category": { "type": "string", "enum": ["Annual Program", "Sports", "Social Activities", "Meetings", "Awards", "Miscellaneous"] },
+        "visibility": { "type": "string", "enum": ["public", "members", "admin"] },
         "year": { "type": "string", "maxLength": 20 },
         "photoCount": { "type": "number" },
         "coverImage": { "type": "string", "maxLength": 500 },
         "photos": { "type": "array" }
       },
-      "required": ["id", "title", "category", "year", "photoCount", "coverImage"]
+      "required": ["id", "title", "category", "visibility", "year", "photoCount", "coverImage"]
     }
   },
   "firestore": {
+    "/admins/{adminId}": {
+      "schema": "AdminRecord",
+      "description": "Role-separated admin authority records (managed exclusively by Super Admin)"
+    },
+    "/member_id_index/{memberIdKey}": {
+      "schema": "MemberIdIndex",
+      "description": "Normalized Member ID uniqueness and login email lookup records"
+    },
     "/members/{memberId}": {
       "schema": "UserProfile",
       "description": "Private member profile documents (owner & admin access)"
     },
     "/member_directory/{memberId}": {
       "schema": "MemberDirectoryEntry",
-      "description": "Member directory summary cards without private contact PII"
+      "description": "Member directory summary cards without private contact PII (active members & admins)"
     },
     "/notices/{noticeId}": {
       "schema": "Notice",
@@ -199,23 +237,23 @@
     },
     "/events/{eventId}/rsvps/{userId}": {
       "schema": "EventRsvp",
-      "description": "Per-user RSVP records for events"
+      "description": "Per-user RSVP records for active members"
     },
     "/transactions/{transactionId}": {
       "schema": "FinancialTransaction",
-      "description": "Financial transactions and audit ledger"
+      "description": "Financial transactions and audit ledger (treasurer & admins only)"
     },
     "/blood_donors/{donorId}": {
       "schema": "BloodDonor",
-      "description": "Emergency blood donor directory for authenticated club users"
+      "description": "Consent-gated emergency blood donor directory for approved club members"
     },
     "/meetings/{meetingId}": {
       "schema": "Meeting",
-      "description": "Club executive and general meetings"
+      "description": "Club executive and general meetings (gated by Active/Executive membership)"
     },
     "/albums/{albumId}": {
       "schema": "Album",
-      "description": "Club photo gallery albums"
+      "description": "Club photo gallery albums gated by visibility (public, members, admin)"
     }
   }
 }

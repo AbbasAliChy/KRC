@@ -3,6 +3,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { UserProfile } from '../types';
 import { Badge } from '../components/common/Badge';
+import { MemberAvatar } from '../components/common/MemberAvatar';
 import { DigitalMemberCard } from '../components/common/DigitalMemberCard';
 import { EditProfileModal } from '../components/forms/EditProfileModal';
 import {
@@ -74,12 +75,16 @@ export const MemberProfilePage: React.FC<MemberProfilePageProps> = ({
 
         {/* Profile Avatar */}
         <div className="relative w-24 h-24 mx-auto rounded-full p-1 bg-white shadow-md border-2 border-amber-400 mt-2">
-          <img
+          <MemberAvatar
             src={member.avatarUrl}
-            alt={member.fullName}
-            className="w-full h-full object-cover rounded-full"
+            name={member.fullName}
+            className="w-full h-full object-cover rounded-full text-xl"
           />
-          <span className="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-white flex items-center justify-center text-white">
+          <span
+            className={`absolute bottom-1 right-1 w-5 h-5 rounded-full border-2 border-white flex items-center justify-center text-white ${
+              member.status === 'Active' ? 'bg-emerald-500' : 'bg-amber-500'
+            }`}
+          >
             <CheckCircle2 className="w-3.5 h-3.5" />
           </span>
         </div>

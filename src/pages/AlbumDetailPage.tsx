@@ -33,7 +33,17 @@ export const AlbumDetailPage: React.FC<AlbumDetailPageProps> = ({
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
 
   const canManage = hasPermission(['super_admin', 'admin', 'secretary']);
-  const displayPhotos = album.photos || [];
+  const isActiveMember = hasPermission([
+    'member',
+    'committee_member',
+    'treasurer',
+    'secretary',
+    'admin',
+    'super_admin',
+  ]);
+  const vis = album.visibility || 'members';
+  const canViewAlbum = canManage || vis === 'public' || (vis === 'members' && isActiveMember);
+  const displayPhotos = canViewAlbum ? album.photos || [] : [];
 
   const handlePrev = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -48,6 +58,27 @@ export const AlbumDetailPage: React.FC<AlbumDetailPageProps> = ({
       setLightboxIndex(lightboxIndex === displayPhotos.length - 1 ? 0 : lightboxIndex + 1);
     }
   };
+
+  if (!canViewAlbum) {
+    return (
+      <div className="py-12 px-4 text-center max-w-sm mx-auto space-y-4">
+        <h2 className="text-base font-black text-slate-900">
+          {isBn ? 'অ্যালবামটি সংরক্ষিত' : 'Restricted Album'}
+        </h2>
+        <p className="text-xs text-slate-600">
+          {isBn
+            ? 'এই অ্যালবামের ছবিসমূহ কেবলমাত্র অনুমোদিত সদস্য বা প্রশাসকদের জন্য উন্মুক্ত।'
+            : 'Photos in this album are restricted to approved members or administrators.'}
+        </p>
+        <button
+          onClick={onBack}
+          className="px-4 py-2 rounded-xl bg-blue-700 text-white text-xs font-bold cursor-pointer"
+        >
+          {isBn ? 'গ্যালারিতে ফিরুন' : 'Back to Gallery'}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 pb-20 px-3 sm:px-0 animate-in fade-in duration-150">

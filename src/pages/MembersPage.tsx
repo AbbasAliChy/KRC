@@ -1,25 +1,94 @@
 import React, { useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
-import { UserProfile, MemberStatus } from '../types';
+import { useAuth } from '../context/AuthContext';
+import { UserProfile } from '../types';
 import { Badge } from '../components/common/Badge';
-import { Search, Filter, Phone, Mail, ArrowRight, UserPlus } from 'lucide-react';
+import { MemberAvatar } from '../components/common/MemberAvatar';
+import { Search, ArrowRight, Lock, Clock, LogIn } from 'lucide-react';
 
 interface MembersPageProps {
   members: UserProfile[];
   onSelectMember: (memberId: string) => void;
   onNavigateRegister: () => void;
+  onNavigateLogin?: () => void;
 }
 
 export const MembersPage: React.FC<MembersPageProps> = ({
   members,
   onSelectMember,
   onNavigateRegister,
+  onNavigateLogin,
 }) => {
   const { language } = useLanguage();
+  const { isAuthenticated, isPendingApproval, hasPermission } = useAuth();
   const isBn = language === 'bn';
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'all' | 'active' | 'former' | 'pending'>('all');
+
+  const canBrowseMembers =
+    isAuthenticated &&
+    !isPendingApproval &&
+    hasPermission(['member', 'committee_member', 'treasurer', 'secretary', 'admin', 'super_admin']);
+
+  if (!isAuthenticated) {
+    return (
+      <div className="py-12 px-4 text-center max-w-sm mx-auto space-y-4">
+        <div className="w-16 h-16 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center mx-auto shadow-inner">
+          <Lock className="w-8 h-8" />
+        </div>
+        <div className="space-y-1">
+          <h2 className="text-lg font-black text-slate-900">
+            {isBn ? 'সদস্য তালিকা সংরক্ষিত' : 'Member Directory Protected'}
+          </h2>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            {isBn
+              ? 'ক্লাব সদস্যদের ব্যক্তিগত ও ডিরেক্টরি তথ্য সুরক্ষার স্বার্থে অনুগ্রহ করে লগইন করুন।'
+              : 'Please sign in with an approved club account to view the member directory.'}
+          </p>
+        </div>
+        <div className="flex flex-col gap-2">
+          {onNavigateLogin && (
+            <button
+              type="button"
+              onClick={onNavigateLogin}
+              className="w-full py-2.5 bg-blue-700 hover:bg-blue-800 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>{isBn ? 'লগইন করুন' : 'Sign In'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onNavigateRegister}
+            className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer"
+          >
+            {isBn ? 'নতুন সদস্য নিবন্ধন' : 'Register as Member'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!canBrowseMembers) {
+    return (
+      <div className="py-12 px-4 text-center max-w-sm mx-auto space-y-4">
+        <div className="w-16 h-16 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto shadow-inner">
+          <Clock className="w-8 h-8" />
+        </div>
+        <div className="space-y-1">
+          <h2 className="text-lg font-black text-slate-900">
+            {isBn ? 'সদস্যপদ অনুমোদন অপেক্ষমাণ' : 'Membership Pending Approval'}
+          </h2>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            {isBn
+              ? 'অ্যাডমিন আপনার সদস্যপদ অনুমোদন (Active) করার পর আপনি সম্পূর্ণ সদস্য ডিরেক্টরি দেখতে পারবেন।'
+              : 'You can browse the full member directory once an Admin approves your account.'}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   const filteredMembers = members.filter(member => {
     // Search query filter
@@ -136,9 +205,9 @@ export const MembersPage: React.FC<MembersPageProps> = ({
               <div className="flex items-center gap-3 min-w-0">
                 {/* Member Avatar */}
                 <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 border border-slate-200 shadow-xs bg-slate-800">
-                  <img
+                  <MemberAvatar
                     src={member.avatarUrl}
-                    alt={member.fullName}
+                    name={member.fullName}
                     className="w-full h-full object-cover"
                   />
                 </div>

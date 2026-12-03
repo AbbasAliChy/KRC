@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { CommitteeTerm } from '../types';
-import { Phone, Users2, History, ChevronRight, ChevronDown, UserCheck } from 'lucide-react';
+import { MemberAvatar } from '../components/common/MemberAvatar';
+import { Phone, Users2, History, ChevronRight, ChevronDown } from 'lucide-react';
 
 interface CommitteePageProps {
   terms: CommitteeTerm[];
@@ -57,9 +58,9 @@ export const CommitteePage: React.FC<CommitteePageProps> = ({ terms, onSelectMem
                   className="flex items-center gap-3.5 min-w-0 cursor-pointer flex-1"
                 >
                   <div className="relative w-14 h-14 rounded-full overflow-hidden shrink-0 border-2 border-blue-600/40 bg-slate-800 shadow-xs">
-                    <img
+                    <MemberAvatar
                       src={member.avatarUrl}
-                      alt={member.name}
+                      name={member.name}
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -156,7 +157,7 @@ export const CommitteePage: React.FC<CommitteePageProps> = ({ terms, onSelectMem
                           className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-slate-200/80 hover:border-blue-400 transition cursor-pointer"
                         >
                           <div className="flex items-center gap-2.5">
-                            <img src={m.avatarUrl} alt="" className="w-8 h-8 rounded-full object-cover" />
+                            <MemberAvatar src={m.avatarUrl} name={m.name} className="w-8 h-8 rounded-full object-cover text-xs" />
                             <div>
                               <span className="font-bold text-slate-800">{isBn ? m.name : m.nameEn}</span>
                               <span className="text-slate-400 text-[10px] block font-mono">{m.memberId}</span>

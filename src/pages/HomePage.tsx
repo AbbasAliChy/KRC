@@ -36,7 +36,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   activities,
 }) => {
   const { language, t } = useLanguage();
-  const { hasPermission, currentRole, currentUser } = useAuth();
+  const { hasPermission, isPendingApproval, currentUser } = useAuth();
   const isBn = language === 'bn';
   const isAdminOrDev = hasPermission(['super_admin', 'admin']);
 
@@ -59,6 +59,29 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   return (
     <div className="space-y-4 pb-20 animate-in fade-in duration-200">
+      {/* Pending Approval Gate Notice (Google / Email new registrants) */}
+      {isPendingApproval && currentUser && (
+        <div
+          onClick={() => onNavigate('myProfile')}
+          className="mx-1 sm:mx-0 p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 flex items-start gap-3 shadow-xs cursor-pointer hover:bg-amber-100/70 transition"
+        >
+          <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="min-w-0 flex-1 text-xs space-y-0.5">
+            <div className="font-black text-amber-900 flex items-center justify-between gap-2">
+              <span>{isBn ? 'সদস্যপদ অনুমোদনের অপেক্ষায় (Pending)' : 'Membership Pending Approval'}</span>
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-md bg-amber-200 text-amber-900">
+                {currentUser.memberId}
+              </span>
+            </div>
+            <p className="text-[11px] text-amber-800 leading-relaxed">
+              {isBn
+                ? 'আপনার অ্যাকাউন্টটি নিবন্ধিত হয়েছে, তবে অ্যাডমিন অনুমোদন না হওয়া পর্যন্ত সদস্য ডিরেক্টরি, রক্তদাতা তথ্য ও সভার বিবরণী সীমিত থাকবে।'
+                : 'Your account is pending Admin approval. Full member directory, blood donor contacts, and meetings remain restricted until approved.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* 1. HERO BANNER */}
       <div className="relative rounded-3xl overflow-hidden shadow-lg border border-slate-200 bg-slate-900 mx-1 sm:mx-0">
         <div className="h-44 sm:h-52 w-full relative">

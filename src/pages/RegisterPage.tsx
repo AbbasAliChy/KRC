@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { ClubLogo } from '../components/common/ClubLogo';
+import { isValidHttpUrl } from '../services/dataService';
 import { Shield, Clock, User, ArrowRight, ArrowLeft, Home } from 'lucide-react';
 
 interface RegisterPageProps {
@@ -9,6 +10,20 @@ interface RegisterPageProps {
   onNavigateLogin: () => void;
   onNavigateHome?: () => void;
 }
+
+export const INITIAL_REGISTER_FORM = {
+  fullName: '',
+  fullNameEn: '',
+  mobile: '',
+  email: '',
+  address: '',
+  addressEn: '',
+  dateOfBirth: '',
+  proposedMemberId: '',
+  password: '',
+  confirmPassword: '',
+  avatarUrl: '',
+};
 
 export const RegisterPage: React.FC<RegisterPageProps> = ({
   onSuccessNavigate,
@@ -27,24 +42,33 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
     avatarUrl: string;
   } | null>(null);
 
-  const [formData, setFormData] = useState({
-    fullName: '',
-    fullNameEn: '',
-    mobile: '',
-    email: '',
-    address: 'কাঞ্চনা, সোনারগাঁও, নারায়ণগঞ্জ',
-    addressEn: 'Kanchana, Sonargaon, Narayanganj',
-    dateOfBirth: '2000-01-01',
-    password: '',
-    confirmPassword: '',
-    avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&h=400&q=80',
-  });
-
+  const [formData, setFormData] = useState({ ...INITIAL_REGISTER_FORM });
   const [error, setError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
+    if (!formData.fullName.trim() || !formData.fullNameEn.trim()) {
+      setError(isBn ? 'বাংলা ও ইংরেজি পূর্ণ নাম লিখুন।' : 'Please enter your full name in both Bangla and English.');
+      return;
+    }
+
+    if (formData.mobile.trim().length < 6) {
+      setError(isBn ? 'অনুগ্রহ করে সঠিক মোবাইল নম্বর লিখুন।' : 'Please enter a valid mobile number.');
+      return;
+    }
+
+    if (!formData.address.trim()) {
+      setError(isBn ? 'অনুগ্রহ করে আপনার স্থায়ী বা বর্তমান ঠিকানা লিখুন।' : 'Please enter your address.');
+      return;
+    }
+
+    const trimmedAvatar = formData.avatarUrl.trim();
+    if (trimmedAvatar && !isValidHttpUrl(trimmedAvatar)) {
+      setError(isBn ? 'প্রোফাইল ছবির লিংকটি বৈধ https:// URL হতে হবে।' : 'Profile photo URL must be a valid https:// URL.');
+      return;
+    }
 
     if (!formData.password || formData.password.length < 6) {
       setError(isBn ? 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' : 'Password must be at least 6 characters.');
@@ -60,14 +84,15 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
     try {
       const newMember = await register({
-        fullName: formData.fullName,
-        fullNameEn: formData.fullNameEn || formData.fullName,
-        mobile: formData.mobile,
-        email: formData.email,
-        address: formData.address,
-        addressEn: formData.addressEn,
-        dateOfBirth: formData.dateOfBirth,
-        avatarUrl: formData.avatarUrl,
+        fullName: formData.fullName.trim(),
+        fullNameEn: formData.fullNameEn.trim() || formData.fullName.trim(),
+        mobile: formData.mobile.trim(),
+        email: formData.email.trim(),
+        address: formData.address.trim(),
+        addressEn: formData.addressEn.trim() || formData.address.trim(),
+        dateOfBirth: formData.dateOfBirth || undefined,
+        proposedMemberId: formData.proposedMemberId.trim() || undefined,
+        avatarUrl: trimmedAvatar || undefined,
         password: formData.password,
       });
 
@@ -145,7 +170,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
             </div>
 
             {error && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
                 {error}
               </div>
             )}
@@ -189,7 +214,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                     required
                     value={formData.mobile}
                     onChange={e => setFormData({ ...formData, mobile: e.target.value })}
-                    placeholder="01712-345678"
+                    placeholder="018xx-xxxxxx"
                     className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-600 focus:outline-hidden bg-slate-50/50 font-mono"
                   />
                 </div>
@@ -216,21 +241,51 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                   required
                   value={formData.email}
                   onChange={e => setFormData({ ...formData, email: e.target.value })}
-                  placeholder="karim@gmail.com"
+                  placeholder="member@example.com"
                   className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-600 focus:outline-hidden bg-slate-50/50 font-mono"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  {isBn ? 'স্থায়ী ঠিকানা' : 'Address'}
+                  {isBn ? 'স্থায়ী / বর্তমান ঠিকানা *' : 'Permanent / Current Address *'}
                 </label>
                 <input
                   type="text"
+                  required
                   value={formData.address}
                   onChange={e => setFormData({ ...formData, address: e.target.value })}
+                  placeholder={isBn ? 'যেমন: গ্রাম, কাঞ্চনা, সাতকানিয়া, চট্টগ্রাম' : 'e.g. Village, Kanchana, Satkania, Chattogram'}
                   className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-600 focus:outline-hidden bg-slate-50/50"
                 />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    {isBn ? 'সদস্য আইডি (ঐচ্ছিক)' : 'Member ID (Optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.proposedMemberId}
+                    onChange={e => setFormData({ ...formData, proposedMemberId: e.target.value })}
+                    placeholder={isBn ? 'খালি রাখলে অটো আইডি' : 'Auto if empty'}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-600 focus:outline-hidden bg-slate-50/50 font-mono uppercase"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    {isBn ? 'ছবির লিংক (ঐচ্ছিক)' : 'Photo URL (Optional)'}
+                  </label>
+                  <input
+                    type="url"
+                    value={formData.avatarUrl}
+                    onChange={e => setFormData({ ...formData, avatarUrl: e.target.value })}
+                    placeholder="https://..."
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-600 focus:outline-hidden bg-slate-50/50 font-mono"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -288,7 +343,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
           </>
         )}
 
-        {/* STEP 2: VERIFICATION ANIMATION (Matching Prototype Screen 2) */}
+        {/* STEP 2: VERIFICATION ANIMATION */}
         {step === 2 && (
           <div className="py-12 text-center space-y-5">
             <div className="relative w-20 h-20 mx-auto">
@@ -300,7 +355,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
             <div className="space-y-1">
               <h3 className="text-base font-bold text-slate-900">
-                {isBn ? 'সদস্য তথ্য যাচাই করা হচ্ছে...' : 'Checking Member ID...'}
+                {isBn ? 'সদস্য আইডি ও তথ্য যাচাই করা হচ্ছে...' : 'Verifying Member ID & Account...'}
               </h3>
               <p className="text-xs text-slate-500 font-medium">
                 {isBn ? 'অনুগ্রহ করে অপেক্ষা করুন' : 'Please wait'}
@@ -309,7 +364,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
           </div>
         )}
 
-        {/* STEP 3: PENDING APPROVAL (Matching Prototype Screen 3) */}
+        {/* STEP 3: PENDING APPROVAL */}
         {step === 3 && registeredMember && (
           <div className="py-6 text-center space-y-6">
             <div className="w-20 h-20 mx-auto rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shadow-inner">
@@ -334,7 +389,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-left space-y-2 text-xs">
               <div className="flex justify-between">
-                <span className="text-slate-500">{isBn ? 'প্রস্তাবিত আইডি:' : 'Proposed ID:'}</span>
+                <span className="text-slate-500">{isBn ? 'বরাদ্দকৃত সদস্য আইডি:' : 'Assigned Member ID:'}</span>
                 <span className="font-mono font-bold text-blue-700">{registeredMember.memberId}</span>
               </div>
               <div className="flex justify-between">

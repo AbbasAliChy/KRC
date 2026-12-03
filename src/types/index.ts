@@ -132,6 +132,7 @@ export interface Album {
   year: string;
   photoCount: number;
   coverImage: string;
+  visibility?: 'public' | 'members' | 'admin';
   photos: {
     id: string;
     url: string;
@@ -169,6 +170,7 @@ export interface Meeting {
   location: string;
   locationEn: string;
   status: 'upcoming' | 'completed';
+  visibility?: 'members' | 'executive';
   agenda: string[];
   agendaEn: string[];
   decisions?: string[];
@@ -264,9 +266,18 @@ export interface BloodDonor {
   nameEn?: string;
   bloodGroup: string; // e.g. A+, B+, O+, AB+
   phone: string;
+  phoneConsent: boolean;
+  directoryListed?: boolean;
   location: string; // e.g. কাঞ্চনা, চুনতি, সাতকানিয়া
   locationEn?: string;
   lastDonated?: string;
   isAvailable: boolean;
   memberId?: string;
+}
+
+export interface MemberIdIndex {
+  memberId: string;
+  email: string;
+  uid: string;
+  updatedAt: string;
 }

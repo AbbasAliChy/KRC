@@ -14,6 +14,7 @@ import {
   X,
   Droplet,
   Lock,
+  ShieldCheck,
 } from 'lucide-react';
 
 const BLOOD_GROUPS = ['সবগুলো', 'A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
@@ -25,7 +26,7 @@ interface BloodBankPageProps {
 
 export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin }) => {
   const { language } = useLanguage();
-  const { currentUser, firebaseUser, isAuthenticated, hasPermission } = useAuth();
+  const { currentUser, firebaseUser, isAuthenticated, isPendingApproval, hasPermission } = useAuth();
   const isBn = language === 'bn';
 
   const [donors, setDonors] = useState<BloodDonor[]>([]);
@@ -45,6 +46,17 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
   const [phone, setPhone] = useState(currentUser?.mobile || '');
   const [location, setLocation] = useState(currentUser?.address || 'কাঞ্চনা, সাতকানিয়া');
   const [lastDonated, setLastDonated] = useState('');
+  const [phoneConsent, setPhoneConsent] = useState(false);
+
+  const isActiveVerifiedMember = hasPermission([
+    'member',
+    'committee_member',
+    'treasurer',
+    'secretary',
+    'admin',
+    'super_admin',
+  ]);
+  const isAdminActor = hasPermission(['admin', 'super_admin']);
 
   useEffect(() => {
     if (currentUser) {
@@ -63,10 +75,12 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
       return;
     }
     setDonors(dataService.getBloodDonors());
-    dataService.fetchBloodDonors(firebaseUser.uid, currentUser?.role).then(updated => {
-      setDonors(updated);
-    });
-  }, [isAuthenticated, firebaseUser, currentUser?.role]);
+    dataService
+      .fetchBloodDonors(firebaseUser.uid, currentUser?.role, currentUser?.status)
+      .then(updated => {
+        setDonors(updated);
+      });
+  }, [isAuthenticated, firebaseUser, currentUser?.role, currentUser?.status]);
 
   const handleOpenRegister = () => {
     setErrorMessage('');
@@ -78,6 +92,15 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
       );
       return;
     }
+    if (!isActiveVerifiedMember) {
+      setErrorMessage(
+        isBn
+          ? 'আপনার সদস্যপদ অনুমোদন সম্পূর্ণ হলে রক্তদাতা হিসেবে নিবন্ধন করতে পারবেন।'
+          : 'You can register as a blood donor once your membership is approved.'
+      );
+      return;
+    }
+    setPhoneConsent(false);
     setIsRegisterModalOpen(true);
   };
 
@@ -94,12 +117,22 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
       setErrorMessage(isBn ? 'অনুগ্রহ করে রক্তের গ্রুপ নির্বাচন করুন।' : 'Please select a valid blood group.');
       return;
     }
+    if (!phoneConsent) {
+      setErrorMessage(
+        isBn
+          ? 'মোবাইল নম্বর প্রকাশের পূর্বশর্ত হিসেবে অনুগ্রহ করে সম্মতি বক্সে টিক দিন।'
+          : 'Please check the consent box to allow active members to view your emergency contact.'
+      );
+      return;
+    }
 
     try {
       const newDonor = await dataService.registerBloodDonor({
         name: name.trim(),
         bloodGroup,
         phone: phone.trim(),
+        phoneConsent: true,
+        directoryListed: true,
         location: location.trim() || 'কাঞ্চনা, সাতকানিয়া',
         lastDonated: lastDonated.trim() || undefined,
         isAvailable: true,
@@ -108,8 +141,9 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
 
       setDonors(prev => [newDonor, ...prev.filter(d => d.id !== newDonor.id)]);
       setIsRegisterModalOpen(false);
+      setPhoneConsent(false);
       setSuccessMessage(
-        isBn ? 'রক্তদাতা তালিকায় আপনাকে সফলভাবে যুক্ত করা হয়েছে।' : 'Registered successfully as a blood donor.'
+        isBn ? 'আপনার সম্মতিসহ রক্তদাতা তালিকায় যুক্ত করা হয়েছে।' : 'Registered successfully as a blood donor.'
       );
       setTimeout(() => setSuccessMessage(''), 4000);
     } catch (err: unknown) {
@@ -131,12 +165,29 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
     }
   };
 
+  const handleToggleConsent = async (donor: BloodDonor) => {
+    setErrorMessage('');
+    try {
+      const updated = await dataService.updateDonorConsent(
+        donor.id,
+        !donor.phoneConsent,
+        currentUser?.role,
+        firebaseUser?.uid
+      );
+      setDonors(prev => prev.map(d => (d.id === donor.id ? updated : d)));
+    } catch (e: unknown) {
+      setErrorMessage(
+        getFriendlyErrorMessage(e, isBn ? 'সম্মতি সেটিংস পরিবর্তন ব্যর্থ হয়েছে।' : 'Consent update failed.', isBn)
+      );
+    }
+  };
+
   const filteredDonors = donors.filter(donor => {
     const matchesGroup = selectedGroup === 'সবগুলো' || donor.bloodGroup === selectedGroup;
     const matchesSearch =
       donor.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       donor.location.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      donor.phone.includes(searchQuery);
+      (donor.phoneConsent && donor.phone.includes(searchQuery));
     return matchesGroup && matchesSearch;
   });
 
@@ -150,7 +201,7 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
             <span>{isBn ? 'কাঞ্চনা ব্লাড ব্যাংক ও জরুরি সেবা' : 'Emergency Blood Network'}</span>
           </div>
           <span className="text-[11px] text-rose-200 font-mono bg-rose-950/40 px-2 py-0.5 rounded-full">
-            {donors.filter(d => d.isAvailable).length} {isBn ? 'জন প্রস্তুত' : 'Ready'}
+            {donors.filter(d => d.isAvailable && d.phoneConsent).length} {isBn ? 'জন প্রস্তুত' : 'Ready'}
           </span>
         </div>
 
@@ -171,6 +222,21 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
             <Plus className="w-4 h-4 text-rose-700" />
             <span>{isBn ? 'আমি রক্তদান করতে চাই (নিবন্ধন)' : 'Join as Blood Donor'}</span>
           </button>
+        </div>
+      </div>
+
+      {/* Privacy & Access Policy Box */}
+      <div className="p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200 text-blue-950 text-[11px] flex items-start gap-2.5">
+        <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+        <div className="space-y-0.5">
+          <span className="font-bold block">
+            {isBn ? 'রক্তদাতা গোপনীয়তা ও অ্যাক্সেস নীতিমালা:' : 'Donor Privacy & Access Policy:'}
+          </span>
+          <p className="text-blue-900 leading-relaxed">
+            {isBn
+              ? 'শুধুমাত্র রক্তদাতার লিখিত সম্মতি (Consent) থাকলে অনুমোদিত সক্রিয় ক্লাব সদস্য ও অ্যাডমিনগণ জরুরি কল নম্বর দেখতে পারবেন। অ-নিবন্ধিত বা অপেক্ষমাণ ব্যবহারকারীর জন্য নম্বর সুরক্ষিত থাকে।'
+              : 'Donor contact numbers are strictly restricted to approved active members and admins, and only shown when the donor has given explicit consent.'}
+          </p>
         </div>
       </div>
 
@@ -205,8 +271,8 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
           </h3>
           <p className="text-xs text-slate-600 max-w-xs mx-auto leading-relaxed">
             {isBn
-              ? 'রক্তদাতাদের ব্যক্তিগত মোবাইল নম্বর ও গোপনীয়তা রক্ষার্থে ডিরেক্টরি দেখতে ও রক্তদাতা হিসেবে যুক্ত হতে অনুগ্রহ করে লগইন করুন।'
-              : 'To protect donor phone privacy, please sign in to view donors or register as a blood donor.'}
+              ? 'রক্তদাতাদের ব্যক্তিগত মোবাইল নম্বর ও গোপনীয়তা রক্ষার্থে অনুমোদিত সদস্য অ্যাকাউন্টে লগইন করুন।'
+              : 'To protect donor phone privacy, please sign in with an approved member account.'}
           </p>
           {onNavigateLogin && (
             <button
@@ -216,6 +282,22 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
               {isBn ? 'লগইন করুন' : 'Sign In'}
             </button>
           )}
+        </div>
+      ) : !isActiveVerifiedMember ? (
+        <div className="bg-white rounded-3xl p-6 border border-amber-200 shadow-xs text-center space-y-3">
+          <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-700 flex items-center justify-center mx-auto">
+            <Lock className="w-6 h-6" />
+          </div>
+          <h3 className="text-sm font-black text-slate-900">
+            {isPendingApproval
+              ? (isBn ? 'সদস্যপদ অনুমোদন অপেক্ষমাণ' : 'Membership Pending Approval')
+              : (isBn ? 'সক্রিয় সদস্যপদ প্রয়োজন' : 'Active Membership Required')}
+          </h3>
+          <p className="text-xs text-slate-600 max-w-xs mx-auto leading-relaxed">
+            {isBn
+              ? 'রক্তদাতাদের মোবাইল নম্বরের গোপনীয়তা রক্ষায় কেবলমাত্র অ্যাডমিন কর্তৃক অনুমোদিত সক্রিয় সদস্যরাই রক্তদাতা ডিরেক্টরি দেখতে পারেন।'
+              : 'Donor phone numbers are accessible only to Admin-approved active members.'}
+          </p>
         </div>
       ) : (
         <>
@@ -250,7 +332,7 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              placeholder={isBn ? 'নাম, এলাকা (যেমন: রসুলপুর) বা নম্বর দিয়ে খুঁজুন...' : 'Search by donor name, area, or phone...'}
+              placeholder={isBn ? 'নাম বা এলাকা (যেমন: রসুলপুর) দিয়ে খুঁজুন...' : 'Search by donor name or area...'}
               className="w-full pl-9 pr-3 py-2.5 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 focus:outline-hidden shadow-2xs"
             />
           </div>
@@ -258,9 +340,9 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
           {/* Donors Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {filteredDonors.map(donor => {
-              const canToggle =
-                hasPermission(['super_admin', 'admin']) ||
-                Boolean(firebaseUser?.uid && donor.ownerUid === firebaseUser.uid);
+              const isOwner = Boolean(firebaseUser?.uid && donor.ownerUid === firebaseUser.uid);
+              const canManage = isAdminActor || isOwner;
+              const canViewPhone = donor.phoneConsent === true && (donor.isAvailable || canManage);
 
               return (
                 <div
@@ -298,28 +380,52 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
                     </span>
                   </div>
 
-                  <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                    <span className="text-[10px] text-slate-400">
-                      {donor.lastDonated ? (isBn ? `শেষ দান: ${donor.lastDonated}` : `Last: ${donor.lastDonated}`) : ''}
+                  <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs gap-2">
+                    <span className="text-[10px] text-slate-400 truncate">
+                      {donor.lastDonated
+                        ? (isBn ? `শেষ দান: ${donor.lastDonated}` : `Last: ${donor.lastDonated}`)
+                        : donor.phoneConsent
+                        ? (isBn ? 'সম্মতিপ্রাপ্ত' : 'Consented')
+                        : (isBn ? 'নম্বর গোপন' : 'Private')}
                     </span>
 
-                    <div className="flex items-center gap-2">
-                      <a
-                        href={`tel:${donor.phone}`}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition"
-                      >
-                        <Phone className="w-3 h-3" />
-                        <span>{isBn ? 'কল করুন' : 'Call'}</span>
-                      </a>
-
-                      {canToggle && (
-                        <button
-                          onClick={() => handleToggleAvailability(donor.id)}
-                          className="p-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 text-[10px] cursor-pointer"
-                          title={isBn ? 'স্ট্যাটাস পরিবর্তন' : 'Toggle status'}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {canViewPhone ? (
+                        <a
+                          href={`tel:${donor.phone}`}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition"
                         >
-                          🔄
-                        </button>
+                          <Phone className="w-3 h-3" />
+                          <span>{isBn ? 'কল করুন' : 'Call'}</span>
+                        </a>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-100 text-slate-500 font-semibold text-[10px]">
+                          <Lock className="w-3 h-3" />
+                          <span>{isBn ? 'নম্বর সংরক্ষিত' : 'Protected'}</span>
+                        </span>
+                      )}
+
+                      {canManage && (
+                        <>
+                          <button
+                            onClick={() => handleToggleAvailability(donor.id)}
+                            className="p-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 text-[10px] cursor-pointer"
+                            title={isBn ? 'রক্তদানের প্রাপ্যতা পরিবর্তন' : 'Toggle availability'}
+                          >
+                            🔄
+                          </button>
+                          <button
+                            onClick={() => handleToggleConsent(donor)}
+                            className={`px-2 py-1 rounded-xl border text-[10px] font-bold cursor-pointer ${
+                              donor.phoneConsent
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                : 'border-amber-200 bg-amber-50 text-amber-800'
+                            }`}
+                            title={isBn ? 'নম্বর প্রকাশের সম্মতি চালু/বন্ধ' : 'Toggle phone visibility consent'}
+                          >
+                            {donor.phoneConsent ? (isBn ? 'নম্বর উন্মুক্ত' : 'Shared') : (isBn ? 'নম্বর গোপন' : 'Hidden')}
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -331,7 +437,7 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
               <div className="col-span-full py-12 text-center text-slate-400 space-y-2">
                 <Droplet className="w-10 h-10 mx-auto text-slate-300" />
                 <p className="text-xs font-semibold">
-                  {isBn ? 'এই গ্রুপে কোনো রক্তদাতা পাওয়া যায়নি।' : 'No blood donors found for this filter.'}
+                  {isBn ? 'এই গ্রুপে কোনো সম্মতিপ্রাপ্ত রক্তদাতা পাওয়া যায়নি।' : 'No consented blood donors found for this filter.'}
                 </p>
               </div>
             )}
@@ -432,6 +538,21 @@ export const BloodBankPage: React.FC<BloodBankPageProps> = ({ onNavigateLogin })
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 focus:outline-hidden"
                 />
               </div>
+
+              {/* Explicit Phone Disclosure Consent */}
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50/70 border border-rose-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={phoneConsent}
+                  onChange={e => setPhoneConsent(e.target.checked)}
+                  className="w-4 h-4 mt-0.5 text-rose-700 rounded-sm border-rose-300 focus:ring-rose-600 shrink-0"
+                />
+                <span className="text-[11px] text-rose-950 font-semibold leading-relaxed">
+                  {isBn
+                    ? 'আমি স্বেচ্ছায় সম্মতি দিচ্ছি যে, জরুরি রক্তদানের প্রয়োজনে কেবলমাত্র ক্লাবের যাচাইকৃত সক্রিয় সদস্য ও অ্যাডমিনগণ আমার মোবাইল নম্বর দেখতে ও যোগাযোগ করতে পারবেন।'
+                    : 'I explicitly consent to sharing my phone number with verified active KRC members and admins for emergency blood donation requests.'}
+                </span>
+              </label>
 
               <div className="pt-2 flex justify-end gap-2">
                 <button

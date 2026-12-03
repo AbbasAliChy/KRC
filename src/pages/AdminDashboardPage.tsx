@@ -1,34 +1,27 @@
 import React, { useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
-import { UserProfile, Notice, ClubEvent, FinancialSummary } from '../types';
-import { Badge } from '../components/common/Badge';
+import { UserProfile, Notice, ClubEvent, FinancialSummary, UserRole } from '../types';
 import { dataService } from '../services/dataService';
+import { MemberAvatar } from '../components/common/MemberAvatar';
 import {
   ShieldAlert,
+  ShieldCheck,
   Users,
   Clock,
   Bell,
   Calendar,
-  TrendingUp,
-  TrendingDown,
   CheckCircle2,
   XCircle,
   Plus,
-  ArrowRight,
-  Activity,
-  FileText,
   Lock,
-  Database,
   HelpCircle,
-  ExternalLink,
   X,
   Download,
-  Copy,
-  Check,
   Droplet,
   Cloud,
   FileSpreadsheet,
+  UserCog,
 } from 'lucide-react';
 
 interface AdminDashboardPageProps {
@@ -38,6 +31,7 @@ interface AdminDashboardPageProps {
   financeSummary: FinancialSummary;
   onApproveMember: (id: string) => void;
   onRejectMember: (id: string) => void;
+  onAssignRole?: (id: string, role: UserRole) => void;
   onNavigate: (screen: string, param?: string) => void;
   onOpenCreateNotice: () => void;
   onOpenCreateEvent: () => void;
@@ -47,21 +41,25 @@ interface AdminDashboardPageProps {
 export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   members,
   notices,
-  events,
-  financeSummary,
+  events: _events,
+  financeSummary: _financeSummary,
   onApproveMember,
   onRejectMember,
+  onAssignRole,
   onNavigate,
   onOpenCreateNotice,
   onOpenCreateEvent,
   onOpenAddTransaction,
 }) => {
   const { language } = useLanguage();
-  const { hasPermission, currentRole } = useAuth();
+  const { hasPermission, currentRole, isSuperAdmin, currentUser } = useAuth();
   const isBn = language === 'bn';
   const [showDatabaseGuide, setShowDatabaseGuide] = useState(false);
 
   const pendingMembers = members.filter(m => m.status === 'Pending');
+  const manageableRoleMembers = members.filter(
+    m => m.role !== 'super_admin' && m.id !== currentUser?.id
+  );
 
   const canAccessAdmin = hasPermission(['super_admin', 'admin', 'secretary', 'treasurer']);
 
@@ -123,7 +121,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         <div className="flex items-center justify-between">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider">
             <ShieldAlert className="w-3 h-3" />
-            <span>{isBn ? 'অ্যাডমিন কন্ট্রোল সেন্টার' : 'Admin Control Center'}</span>
+            <span>
+              {isSuperAdmin
+                ? (isBn ? 'সুপার অ্যাডমিন কন্ট্রোল' : 'Super Admin Control')
+                : (isBn ? 'অ্যাডমিন কন্ট্রোল সেন্টার' : 'Admin Control Center')}
+            </span>
           </div>
 
           <span className="text-[11px] text-blue-200 font-mono">
@@ -181,20 +183,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           <span>{isBn ? '১-ক্লিকে অফিশিয়াল এক্সেল/সিএসভি ব্যাকআপ:' : '1-Click Offline Backup (Excel/CSV):'}</span>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button
-            onClick={handleExportMembersCsv}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition cursor-pointer"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600" />
-            <span>{isBn ? 'সদস্য তালিকা (.csv)' : 'Members List'}</span>
-          </button>
-          <button
-            onClick={handleExportFinanceCsv}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition cursor-pointer"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-            <span>{isBn ? 'আর্থিক খতিয়ান (.csv)' : 'Finance Ledger'}</span>
-          </button>
+          {hasPermission(['super_admin', 'admin', 'secretary']) && (
+            <button
+              onClick={handleExportMembersCsv}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600" />
+              <span>{isBn ? 'সদস্য তালিকা (.csv)' : 'Members List'}</span>
+            </button>
+          )}
+          {hasPermission(['super_admin', 'admin', 'treasurer']) && (
+            <button
+              onClick={handleExportFinanceCsv}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+              <span>{isBn ? 'আর্থিক খতিয়ান (.csv)' : 'Finance Ledger'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -327,46 +333,132 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </div>
         ) : (
           <div className="space-y-2.5">
-            {pendingMembers.map(member => (
-              <div
-                key={member.id}
-                className="p-3 rounded-xl bg-slate-50/80 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-              >
-                <div className="flex items-center gap-3">
-                  <img
-                    src={member.avatarUrl}
-                    alt={member.fullName}
-                    className="w-10 h-10 rounded-full object-cover border border-amber-300 shrink-0"
-                  />
-                  <div>
-                    <h4 className="font-bold text-slate-900">{member.fullName}</h4>
-                    <p className="text-[11px] text-slate-500">{member.fullNameEn} • {member.mobile}</p>
-                    <span className="text-[10px] text-slate-400 font-mono">আইডি: {member.memberId}</span>
+            {pendingMembers.map(member => {
+              const targetRestricted =
+                ['admin', 'super_admin'].includes(member.role) && !isSuperAdmin;
+
+              return (
+                <div
+                  key={member.id}
+                  className="p-3 rounded-xl bg-slate-50/80 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-center gap-3">
+                    <MemberAvatar
+                      src={member.avatarUrl}
+                      name={member.fullName}
+                      className="w-10 h-10 rounded-full object-cover border border-amber-300 shrink-0"
+                    />
+                    <div>
+                      <h4 className="font-bold text-slate-900">{member.fullName}</h4>
+                      <p className="text-[11px] text-slate-500">
+                        {member.fullNameEn} {member.mobile ? `• ${member.mobile}` : ''}
+                      </p>
+                      <span className="text-[10px] text-slate-400 font-mono">আইডি: {member.memberId}</span>
+                    </div>
                   </div>
-                </div>
 
-                <div className="flex items-center gap-2 self-end sm:self-auto">
-                  <button
-                    onClick={() => onApproveMember(member.id)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition shadow-2xs cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{isBn ? 'অনুমোদন' : 'Approve'}</span>
-                  </button>
+                  {!targetRestricted && (
+                    <div className="flex items-center gap-2 self-end sm:self-auto">
+                      <button
+                        onClick={() => onApproveMember(member.id)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition shadow-2xs cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{isBn ? 'অনুমোদন' : 'Approve'}</span>
+                      </button>
 
-                  <button
-                    onClick={() => onRejectMember(member.id)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold transition cursor-pointer"
-                  >
-                    <XCircle className="w-3.5 h-3.5" />
-                    <span>{isBn ? 'বাতিল' : 'Reject'}</span>
-                  </button>
+                      <button
+                        onClick={() => onRejectMember(member.id)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold transition cursor-pointer"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>{isBn ? 'বাতিল' : 'Reject'}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
+
+      {/* Super Admin Exclusive Role & Admin Management */}
+      {isSuperAdmin ? (
+        <div className="bg-white rounded-2xl p-4 border border-purple-200/90 shadow-xs space-y-3">
+          <div className="flex items-center justify-between pb-2 border-b border-purple-100">
+            <div className="flex items-center gap-2">
+              <UserCog className="w-4 h-4 text-purple-700" />
+              <h3 className="font-bold text-purple-950 text-xs uppercase tracking-wider">
+                {isBn ? 'সুপার অ্যাডমিন: রোল ও অ্যাডমিন নিয়োগ' : 'Super Admin: Role & Admin Control'}
+              </h3>
+            </div>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-100 text-purple-800 border border-purple-300">
+              {isBn ? 'কেবল সুপার অ্যাডমিন' : 'Super Admin Only'}
+            </span>
+          </div>
+
+          <p className="text-[11px] text-slate-600">
+            {isBn
+              ? 'নতুন অ্যাডমিন নিয়োগ বা অন্য অ্যাডমিনের ক্ষমতা পরিবর্তনের অধিকার কেবলমাত্র সুপার অ্যাডমিনের। সাধারণ অ্যাডমিন এটি পরিবর্তন করতে পারবেন না।'
+              : 'Only the Super Admin can appoint new Admins or modify another Admin role.'}
+          </p>
+
+          {manageableRoleMembers.length === 0 ? (
+            <div className="p-4 text-center text-xs text-slate-400">
+              {isBn ? 'রোল নির্ধারণের জন্য কোনো সদস্য তালিকাভুক্ত নেই।' : 'No members available for role management.'}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {manageableRoleMembers.slice(0, 12).map(member => (
+                <div
+                  key={member.id}
+                  className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <MemberAvatar
+                      src={member.avatarUrl}
+                      name={member.fullName}
+                      className="w-8 h-8 rounded-full object-cover shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <span className="font-bold text-slate-900 block truncate">{member.fullName}</span>
+                      <span className="text-[10px] font-mono text-slate-500 block">
+                        {member.memberId} • {member.status}
+                      </span>
+                    </div>
+                  </div>
+
+                  {onAssignRole && (
+                    <select
+                      value={member.role}
+                      onChange={e => onAssignRole(member.id, e.target.value as UserRole)}
+                      aria-label={`Assign role for ${member.fullName}`}
+                      className="px-2.5 py-1.5 rounded-xl border border-purple-200 bg-white text-xs font-bold text-slate-800 cursor-pointer shrink-0"
+                    >
+                      <option value="guest">{isBn ? 'অতিথি (Pending)' : 'Guest'}</option>
+                      <option value="member">{isBn ? 'সাধারণ সদস্য' : 'Member'}</option>
+                      <option value="committee_member">{isBn ? 'কমিটি সদস্য' : 'Committee Member'}</option>
+                      <option value="secretary">{isBn ? 'সাধারণ সম্পাদক' : 'Secretary'}</option>
+                      <option value="treasurer">{isBn ? 'কোষাধ্যক্ষ' : 'Treasurer'}</option>
+                      <option value="admin">{isBn ? 'ক্লাব অ্যাডমিন' : 'Admin'}</option>
+                    </select>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="p-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-xs text-slate-700 flex items-start gap-2">
+          <ShieldCheck className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
+          <span>
+            {isBn
+              ? 'নিরাপত্তা নীতি: নতুন অ্যাডমিন নিয়োগ ও অন্য অ্যাডমিনের ক্ষমতা পরিবর্তন কেবল সুপার অ্যাডমিনের জন্য সংরক্ষিত।'
+              : 'Security policy: Only the Super Admin can appoint or modify Admin permissions.'}
+          </span>
+        </div>
+      )}
 
       {/* Cloud Architecture Info Modal */}
       {showDatabaseGuide && (
@@ -402,8 +494,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               </div>
               <p className="text-[11px] text-emerald-800 leading-relaxed">
                 {isBn
-                  ? 'গুগল ফায়ারবেস ক্লাউড ফায়ারস্টোর (Spark Free Tier) সফলভাবে কনফিগার করা হয়েছে। ক্লাবের সকল সদস্য তথ্য, নোটিশ, ইভেন্ট, আর্থিক খতিয়ান এবং রক্তদাতা ডিরেক্টরি সুরক্ষিতভাবে ক্লাউডে সংরক্ষিত হচ্ছে।'
-                  : 'Google Firebase Cloud Firestore and Auth are active for KRC. All data is securely stored and synchronized in real time.'}
+                  ? 'গুগল ফায়ারবেস ক্লাউড ফায়ারস্টোর সফলভাবে কনফিগার করা হয়েছে। ক্লাবের সকল সদস্য তথ্য, নোটিশ, ইভেন্ট, আর্থিক খতিয়ান এবং রক্তদাতা ডিরেক্টরি সুরক্ষিতভাবে ক্লাউডে সংরক্ষিত হচ্ছে।'
+                  : 'Google Firebase Cloud Firestore and Auth are active for KRC. All data is securely stored and synchronized.'}
               </p>
             </div>
 
@@ -412,17 +504,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 <div><span className="text-slate-500">GCP Project ID:</span> <strong className="text-blue-700">corded-wall-401dl</strong></div>
                 <div><span className="text-slate-500">Database ID:</span> <strong className="text-slate-800 text-[10px]">ai-studio-kanchanarenaissa-...</strong></div>
                 <div><span className="text-slate-500">Super Admin Email:</span> <strong className="text-purple-700">abbasalictg01815@gmail.com</strong></div>
-                <div><span className="text-slate-500">Rules Status:</span> <strong className="text-emerald-700">Deployed & Hardened (ABAC)</strong></div>
+                <div><span className="text-slate-500">Rules Status:</span> <strong className="text-emerald-700">Hardened RBAC & Privacy Active</strong></div>
               </div>
 
               <h4 className="font-bold text-slate-900 pt-2">
                 {isBn ? 'ক্লাবের তথ্য ডাউনলোড ও ব্যাকআপ:' : 'Offline Backup & Exports:'}
               </h4>
-              <p className="text-[11px] text-slate-600">
-                {isBn
-                  ? 'ক্লাব পরিচালনার সুবিধার্থে যেকোনো সময় ১-ক্লিকে সদস্য তালিকা এবং আর্থিক হিসাবের এক্সেল ফাইল ডাউনলোড করে কম্পিউটারে সংরক্ষণ করে রাখতে পারেন:'
-                  : 'Download offline CSV/Excel records anytime for safe keeping:'}
-              </p>
 
               <div className="grid grid-cols-2 gap-2 pt-1">
                 <button

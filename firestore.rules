@@ -34,6 +34,14 @@ service cloud.firestore {
         request.auth.token.email_verified == true;
     }
 
+    function isSuperAdmin() {
+      return isVerifiedAdminEmail() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'super_admin'
+      );
+    }
+
     function isAdmin() {
       return isVerifiedAdminEmail() || (
         isSignedIn() &&
@@ -46,6 +54,18 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/members/$(request.auth.uid)).data.status == 'Active' &&
         get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in allowedRoles;
+    }
+
+    function isActiveMember() {
+      return isAdmin() || hasActiveMemberRole([
+        'member', 'committee_member', 'treasurer', 'secretary', 'admin', 'super_admin'
+      ]);
+    }
+
+    function isExecutive() {
+      return isAdmin() || hasActiveMemberRole([
+        'committee_member', 'treasurer', 'secretary', 'admin', 'super_admin'
+      ]);
     }
 
     function isTreasurer() {
@@ -84,7 +104,16 @@ service cloud.firestore {
         data.keys().hasOnly(['uid', 'email', 'role', 'updatedAt']) &&
         data.uid == adminId &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
-        data.role == 'super_admin' &&
+        data.role in ['admin', 'super_admin'] &&
+        data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isValidMemberIdIndex(data) {
+      return data.keys().hasAll(['memberId', 'email', 'uid', 'updatedAt']) &&
+        data.keys().hasOnly(['memberId', 'email', 'uid', 'updatedAt']) &&
+        data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 30 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.updatedAt is string && data.updatedAt.size() <= 50;
     }
 
@@ -101,7 +130,7 @@ service cloud.firestore {
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
         isOptionalString(data, 'fullNameEn', 100) &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
-        data.mobile is string && data.mobile.size() >= 5 && data.mobile.size() <= 25 &&
+        data.mobile is string && data.mobile.size() >= 0 && data.mobile.size() <= 25 &&
         data.role in ['guest', 'member', 'committee_member', 'treasurer', 'secretary', 'admin', 'super_admin'] &&
         data.status in ['Pending', 'Active', 'Rejected', 'Suspended', 'Former'] &&
         (!('avatarUrl' in data) || isSafeUrlOrEmpty(data.avatarUrl)) &&
@@ -222,9 +251,10 @@ service cloud.firestore {
     }
 
     function isValidBloodDonor(data, donorDocId) {
-      return data.keys().hasAll(['id', 'ownerUid', 'name', 'bloodGroup', 'phone', 'location', 'isAvailable']) &&
+      return data.keys().hasAll(['id', 'ownerUid', 'name', 'bloodGroup', 'phone', 'phoneConsent', 'directoryListed', 'location', 'isAvailable']) &&
         data.keys().hasOnly([
           'id', 'ownerUid', 'name', 'nameEn', 'bloodGroup', 'phone',
+          'phoneConsent', 'directoryListed',
           'location', 'locationEn', 'lastDonated', 'isAvailable', 'memberId'
         ]) &&
         data.id == donorDocId &&
@@ -233,6 +263,9 @@ service cloud.firestore {
         isOptionalString(data, 'nameEn', 100) &&
         data.bloodGroup in ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'] &&
         data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 25 &&
+        data.phoneConsent is bool &&
+        data.directoryListed is bool &&
+        data.directoryListed == (data.phoneConsent && data.isAvailable) &&
         data.location is string && data.location.size() >= 1 && data.location.size() <= 150 &&
         isOptionalString(data, 'locationEn', 150) &&
         isOptionalString(data, 'lastDonated', 50) &&
@@ -241,9 +274,9 @@ service cloud.firestore {
     }
 
     function isValidMeeting(data, meetingDocId) {
-      return data.keys().hasAll(['id', 'title', 'type', 'date', 'time', 'location', 'status']) &&
+      return data.keys().hasAll(['id', 'title', 'type', 'visibility', 'date', 'time', 'location', 'status']) &&
         data.keys().hasOnly([
-          'id', 'title', 'titleEn', 'type', 'date', 'dateEn', 'time', 'timeEn',
+          'id', 'title', 'titleEn', 'type', 'visibility', 'date', 'dateEn', 'time', 'timeEn',
           'location', 'locationEn', 'status', 'agenda', 'agendaEn',
           'decisions', 'decisionsEn', 'attendeesCount', 'minutesUrl'
         ]) &&
@@ -251,6 +284,7 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
         isOptionalString(data, 'titleEn', 200) &&
         data.type in ['monthly', 'executive', 'annual_general', 'special'] &&
+        data.visibility in ['members', 'executive'] &&
         data.date is string && data.date.size() <= 50 &&
         isOptionalString(data, 'dateEn', 50) &&
         data.time is string && data.time.size() <= 50 &&
@@ -267,12 +301,13 @@ service cloud.firestore {
     }
 
     function isValidAlbum(data, albumDocId) {
-      return data.keys().hasAll(['id', 'title', 'category', 'year', 'photoCount', 'coverImage']) &&
-        data.keys().hasOnly(['id', 'title', 'titleEn', 'category', 'year', 'photoCount', 'coverImage', 'photos']) &&
+      return data.keys().hasAll(['id', 'title', 'category', 'visibility', 'year', 'photoCount', 'coverImage']) &&
+        data.keys().hasOnly(['id', 'title', 'titleEn', 'category', 'visibility', 'year', 'photoCount', 'coverImage', 'photos']) &&
         data.id == albumDocId &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
         isOptionalString(data, 'titleEn', 200) &&
         data.category in ['Annual Program', 'Sports', 'Social Activities', 'Meetings', 'Awards', 'Miscellaneous'] &&
+        data.visibility in ['public', 'members', 'admin'] &&
         data.year is string && data.year.size() <= 20 &&
         data.photoCount is number && data.photoCount >= 0 && data.photoCount <= 500 &&
         isSafeUrlOrEmpty(data.coverImage) &&
@@ -288,31 +323,56 @@ service cloud.firestore {
     }
 
     // =====================================================
-    // BOOTSTRAP ADMINS COLLECTION
+    // ROLE-SEPARATED ADMINS COLLECTION (SUPER ADMIN EXCLUSIVE)
     // =====================================================
     match /admins/{adminId} {
-      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isSuperAdmin());
       allow list: if false;
       allow create, update: if isSignedIn() && isValidId(adminId) && isValidAdminRecord(incoming(), adminId) && (
-        (request.auth.uid == adminId && isVerifiedAdminEmail()) || isAdmin()
+        (request.auth.uid == adminId && isVerifiedAdminEmail() && incoming().role == 'super_admin') ||
+        (isSuperAdmin() && incoming().role == 'admin' && adminId != request.auth.uid)
       );
-      allow delete: if isAdmin() && isValidId(adminId) && adminId != request.auth.uid;
+      allow delete: if isSuperAdmin() && isValidId(adminId) && adminId != request.auth.uid;
     }
 
     // =====================================================
-    // MEMBERS PRIVATE PROFILES (PII ISOLATED)
+    // CROSS-DEVICE MEMBER ID LOOKUP & UNIQUENESS INDEX
+    // =====================================================
+    match /member_id_index/{memberIdKey} {
+      // Single-doc lookup allows Member ID login on fresh devices; collection listing is strictly forbidden.
+      allow get: if isValidId(memberIdKey);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(memberIdKey) && isValidMemberIdIndex(incoming()) && (
+        isAdmin() || incoming().uid == request.auth.uid
+      );
+      allow update: if isSignedIn() && isValidId(memberIdKey) && isValidMemberIdIndex(incoming()) && (
+        isSuperAdmin() ||
+        (isAdmin() && existing().uid == incoming().uid) ||
+        (
+          existing().uid == request.auth.uid &&
+          incoming().uid == existing().uid &&
+          incoming().email == existing().email &&
+          incoming().memberId == existing().memberId
+        )
+      );
+      allow delete: if isSuperAdmin() && isValidId(memberIdKey);
+    }
+
+    // =====================================================
+    // MEMBERS PRIVATE PROFILES (PII ISOLATED & ADMIN-SEPARATED)
     // =====================================================
     match /members/{memberId} {
       allow get: if isSignedIn() && isValidId(memberId) && (
         request.auth.uid == memberId || isAdmin()
       );
-      // Only verified Super Admin or Admin docs may list full private profiles
       allow list: if isVerifiedAdminEmail() || (
         isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
 
       allow create: if isSignedIn() && isValidId(memberId) && isValidMember(incoming(), memberId) && (
-        isAdmin() || (
+        isSuperAdmin() ||
+        (isAdmin() && !(incoming().role in ['admin', 'super_admin'])) ||
+        (
           request.auth.uid == memberId &&
           incoming().role == 'guest' &&
           incoming().status == 'Pending' &&
@@ -321,7 +381,16 @@ service cloud.firestore {
       );
 
       allow update: if isSignedIn() && isValidId(memberId) && isValidMember(incoming(), memberId) && (
-        isAdmin() || (
+        (
+          isSuperAdmin() &&
+          (existing().role != 'super_admin' || request.auth.uid == memberId)
+        ) ||
+        (
+          isAdmin() &&
+          !(existing().role in ['admin', 'super_admin']) &&
+          !(incoming().role in ['admin', 'super_admin'])
+        ) ||
+        (
           request.auth.uid == memberId &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'fullName', 'fullNameEn', 'mobile', 'address', 'addressEn',
@@ -335,15 +404,22 @@ service cloud.firestore {
         )
       );
 
-      allow delete: if isAdmin() && isValidId(memberId);
+      allow delete: if isValidId(memberId) && (
+        (isSuperAdmin() && existing().role != 'super_admin') ||
+        (isAdmin() && !(existing().role in ['admin', 'super_admin']))
+      );
     }
 
     // =====================================================
-    // MEMBER DIRECTORY SUMMARY (NO EMAIL / PHONE / ADDRESS)
+    // MEMBER DIRECTORY SUMMARY (ACTIVE MEMBERS & ADMINS ONLY)
     // =====================================================
     match /member_directory/{memberId} {
-      allow get: if isSignedIn() && isValidId(memberId);
-      allow list: if isSignedIn();
+      allow get: if isSignedIn() && isValidId(memberId) && (
+        request.auth.uid == memberId || isActiveMember()
+      );
+      allow list: if isActiveMember() || (
+        isSignedIn() && resource.data.id == request.auth.uid
+      );
       allow create: if isSignedIn() && isValidId(memberId) && isValidDirectoryEntry(incoming(), memberId) && (
         isAdmin() || (request.auth.uid == memberId && incoming().status == 'Pending')
       );
@@ -368,7 +444,7 @@ service cloud.firestore {
     }
 
     // =====================================================
-    // CLUB EVENTS & RSVP SUBCOLLECTION
+    // CLUB EVENTS & RSVP SUBCOLLECTION (ACTIVE MEMBERS ONLY)
     // =====================================================
     match /events/{eventId} {
       allow get: if isValidId(eventId);
@@ -376,7 +452,7 @@ service cloud.firestore {
       allow create: if isSecretary() && isValidId(eventId) && isValidEvent(incoming(), eventId);
       allow update: if isValidId(eventId) && isValidEvent(incoming(), eventId) && (
         isSecretary() || (
-          isSignedIn() &&
+          isActiveMember() &&
           incoming().diff(existing()).affectedKeys().hasOnly(['participantsCount']) &&
           (
             (incoming().participantsCount == existing().participantsCount + 1 &&
@@ -394,7 +470,7 @@ service cloud.firestore {
           request.auth.uid == userId || isSecretary()
         );
         allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
-        allow create: if isSignedIn() && isValidId(eventId) && isValidId(userId) &&
+        allow create: if isActiveMember() && isValidId(eventId) && isValidId(userId) &&
           request.auth.uid == userId &&
           isValidEventRsvp(incoming(), eventId, userId) &&
           exists(/databases/$(database)/documents/events/$(eventId));
@@ -415,21 +491,32 @@ service cloud.firestore {
     }
 
     // =====================================================
-    // EMERGENCY BLOOD DONOR DIRECTORY
+    // EMERGENCY BLOOD DONOR DIRECTORY (CONSENT & ACTIVE GATE)
     // =====================================================
     match /blood_donors/{donorId} {
       allow get: if isSignedIn() && isValidId(donorId) && (
         existing().ownerUid == request.auth.uid ||
-        existing().isAvailable == true ||
-        isAdmin()
+        isAdmin() ||
+        (
+          isActiveMember() &&
+          existing().directoryListed == true &&
+          existing().phoneConsent == true &&
+          existing().isAvailable == true
+        )
       );
       allow list: if isSignedIn() && (
         resource.data.ownerUid == request.auth.uid ||
-        resource.data.isAvailable == true ||
-        isVerifiedAdminEmail()
+        isAdmin() ||
+        (
+          isActiveMember() &&
+          resource.data.directoryListed == true &&
+          resource.data.phoneConsent == true &&
+          resource.data.isAvailable == true
+        )
       );
       allow create: if isSignedIn() && isValidId(donorId) && isValidBloodDonor(incoming(), donorId) && (
-        incoming().ownerUid == request.auth.uid || isAdmin()
+        (incoming().ownerUid == request.auth.uid && incoming().phoneConsent == true) ||
+        (isAdmin() && incoming().phoneConsent == true)
       );
       allow update: if isSignedIn() && isValidId(donorId) && isValidBloodDonor(incoming(), donorId) && (
         isAdmin() || (
@@ -443,18 +530,30 @@ service cloud.firestore {
     }
 
     // =====================================================
-    // CLUB MEETINGS & PHOTO ALBUMS
+    // CLUB MEETINGS & PHOTO ALBUMS (PRIVACY GATED)
     // =====================================================
     match /meetings/{meetingId} {
-      allow get: if isValidId(meetingId);
-      allow list: if true;
+      allow get: if isValidId(meetingId) && (
+        isExecutive() || (
+          isActiveMember() && existing().visibility == 'members'
+        )
+      );
+      allow list: if isExecutive() || (
+        isActiveMember() && resource.data.visibility == 'members'
+      );
       allow create, update: if isSecretary() && isValidId(meetingId) && isValidMeeting(incoming(), meetingId);
       allow delete: if isSecretary() && isValidId(meetingId);
     }
 
     match /albums/{albumId} {
-      allow get: if isValidId(albumId);
-      allow list: if true;
+      allow get: if isValidId(albumId) && (
+        existing().visibility == 'public' ||
+        isSecretary() ||
+        (isActiveMember() && existing().visibility == 'members')
+      );
+      allow list: if resource.data.visibility == 'public' ||
+        isSecretary() ||
+        (isActiveMember() && resource.data.visibility == 'members');
       allow create, update: if isSecretary() && isValidId(albumId) && isValidAlbum(incoming(), albumId);
       allow delete: if isSecretary() && isValidId(albumId);
     }

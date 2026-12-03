@@ -3,6 +3,7 @@ import { Menu, Bell, Globe, User, LogIn } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { ClubLogo } from '../common/ClubLogo';
+import { MemberAvatar } from '../common/MemberAvatar';
 import { UserRole } from '../../types';
 
 interface HeaderProps {
@@ -73,10 +74,10 @@ export const Header: React.FC<HeaderProps> = ({
               }`}
               title={isBn ? "প্রোফাইল দেখুন" : "View Profile"}
             >
-              <img
+              <MemberAvatar
                 src={currentUser.avatarUrl}
-                alt={currentUser.fullName}
-                className="w-5 h-5 rounded-full object-cover border border-slate-300 shrink-0"
+                name={currentUser.fullName}
+                className="w-5 h-5 rounded-full object-cover border border-slate-300 shrink-0 text-[9px]"
               />
               <span className="max-w-[85px] sm:max-w-none truncate">
                 {isBn ? roleLabels[currentRole].bn : roleLabels[currentRole].en}
@@ -123,10 +124,10 @@ export const Header: React.FC<HeaderProps> = ({
               className="relative w-8 h-8 rounded-full overflow-hidden border border-blue-600/40 hover:ring-2 hover:ring-blue-500 transition cursor-pointer shrink-0"
               title={currentUser.fullName}
             >
-              <img
+              <MemberAvatar
                 src={currentUser.avatarUrl}
-                alt={currentUser.fullName}
-                className="w-full h-full object-cover"
+                name={currentUser.fullName}
+                className="w-full h-full object-cover text-xs"
               />
             </button>
           ) : (

@@ -12,17 +12,24 @@ import {
   Users,
   ChevronDown,
   ChevronUp,
+  Lock,
+  ShieldCheck,
 } from 'lucide-react';
 import { Modal } from '../components/common/Modal';
 
 interface MeetingsPageProps {
   meetings: Meeting[];
   onCreateMeeting: (meeting: Omit<Meeting, 'id'>) => void;
+  onNavigateLogin?: () => void;
 }
 
-export const MeetingsPage: React.FC<MeetingsPageProps> = ({ meetings, onCreateMeeting }) => {
+export const MeetingsPage: React.FC<MeetingsPageProps> = ({
+  meetings,
+  onCreateMeeting,
+  onNavigateLogin,
+}) => {
   const { language } = useLanguage();
-  const { hasPermission } = useAuth();
+  const { isAuthenticated, isPendingApproval, hasPermission } = useAuth();
   const isBn = language === 'bn';
 
   const [expandedMeetingId, setExpandedMeetingId] = useState<string | null>(meetings[0]?.id || null);
@@ -30,15 +37,68 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ meetings, onCreateMe
   const [downloadNote, setDownloadNote] = useState('');
 
   const canManageMeetings = hasPermission(['super_admin', 'admin', 'secretary']);
+  const canViewMemberMeetings = hasPermission([
+    'member',
+    'committee_member',
+    'treasurer',
+    'secretary',
+    'admin',
+    'super_admin',
+  ]);
+  const canViewExecutiveMeetings = hasPermission([
+    'committee_member',
+    'treasurer',
+    'secretary',
+    'admin',
+    'super_admin',
+  ]);
 
   const [formData, setFormData] = useState({
     title: '',
     titleEn: '',
     type: 'monthly' as Meeting['type'],
+    visibility: 'members' as NonNullable<Meeting['visibility']>,
     date: '',
     time: '',
     location: 'ক্লাব কার্যালয়, কাঞ্চনা',
     agendaText: '',
+  });
+
+  if (!isAuthenticated || !canViewMemberMeetings) {
+    return (
+      <div className="py-12 px-4 text-center max-w-sm mx-auto space-y-4">
+        <div className="w-16 h-16 rounded-full bg-teal-50 text-teal-700 flex items-center justify-center mx-auto shadow-inner">
+          <Lock className="w-8 h-8" />
+        </div>
+        <div className="space-y-1.5">
+          <h2 className="text-lg font-black text-slate-900">
+            {isBn ? 'সভার কার্যবিবরণী সংরক্ষিত' : 'Meetings & Minutes Restricted'}
+          </h2>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            {isPendingApproval
+              ? isBn
+                ? 'আপনার সদস্যপদ এখনও অ্যাডমিন অনুমোদনের অপেক্ষায় রয়েছে। অনুমোদিত হওয়ার পর ক্লাবের সভার সূচি ও কার্যবিবরণী দেখতে পারবেন।'
+                : 'Your membership is pending approval. Meeting agendas and minutes are available only to active approved members.'
+              : isBn
+              ? 'ক্লাবের সভাসমূহ ও অভ্যন্তরীণ কার্যবিবরণী (Minutes) কেবলমাত্র অনুমোদিত ক্লাব সদস্যদের জন্য সংরক্ষিত। অনুগ্রহ করে লগইন করুন।'
+              : 'Club meetings and internal minutes are restricted to approved active members. Please sign in.'}
+          </p>
+        </div>
+        {!isAuthenticated && onNavigateLogin && (
+          <button
+            onClick={onNavigateLogin}
+            className="w-full py-2.5 bg-blue-700 hover:bg-blue-800 text-white font-bold rounded-xl text-xs transition cursor-pointer shadow-xs"
+          >
+            {isBn ? 'সদস্য অ্যাকাউন্টে লগইন করুন' : 'Sign In as Member'}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const visibleMeetings = meetings.filter(m => {
+    const vis = m.visibility || (m.type === 'executive' ? 'executive' : 'members');
+    return vis === 'executive' ? canViewExecutiveMeetings : canViewMemberMeetings;
   });
 
   const toggleExpand = (id: string) => {
@@ -46,6 +106,10 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ meetings, onCreateMe
   };
 
   const handleDownloadMinutes = (meeting: Meeting) => {
+    const vis = meeting.visibility || (meeting.type === 'executive' ? 'executive' : 'members');
+    if (vis === 'executive' && !canViewExecutiveMeetings) return;
+    if (!canViewMemberMeetings) return;
+
     if (meeting.minutesUrl && isValidHttpUrl(meeting.minutesUrl)) {
       const link = document.createElement('a');
       link.href = meeting.minutesUrl;
@@ -59,7 +123,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ meetings, onCreateMe
         `Title: ${meeting.titleEn}`,
         `তারিখ ও সময়: ${meeting.date} • ${meeting.time}`,
         `স্থান: ${meeting.location}`,
-        `উপস্থিতি: ${meeting.attendeesCount} জন`,
+        `উপস্থিতি: ${meeting.attendeesCount ?? 0} জন`,
         '',
         'আলোচ্যসূচি (Agenda):',
         ...meeting.agenda.map((a, idx) => `${idx + 1}. ${a}`),
@@ -88,6 +152,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ meetings, onCreateMe
       title: formData.title.trim(),
       titleEn: formData.titleEn.trim() || formData.title.trim(),
       type: formData.type,
+      visibility: formData.visibility,
       date: formData.date.trim(),
       dateEn: formData.date.trim(),
       time: formData.time.trim(),
@@ -103,6 +168,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ meetings, onCreateMe
       title: '',
       titleEn: '',
       type: 'monthly',
+      visibility: 'members',
       date: '',
       time: '',
       location: 'ক্লাব কার্যালয়, কাঞ্চনা',
@@ -120,7 +186,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ meetings, onCreateMe
             {isBn ? 'ক্লাবের সভাসমূহ' : 'Club Meetings'}
           </h2>
           <p className="text-xs text-slate-500">
-            {isBn ? 'মাসিক ও সাধারণ সভার সিদ্ধান্ত ও কার্যবিবরণী' : 'Agendas, minutes & resolutions'}
+            {isBn ? 'সদস্য সংরক্ষিত সভার সিদ্ধান্ত ও কার্যবিবরণী' : 'Protected member & executive minutes'}
           </p>
         </div>
 
@@ -135,6 +201,15 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ meetings, onCreateMe
         )}
       </div>
 
+      <div className="p-3 rounded-2xl bg-slate-100 border border-slate-200 text-[11px] text-slate-700 flex items-center gap-2">
+        <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
+        <span>
+          {canViewExecutiveMeetings
+            ? (isBn ? 'আপনি সাধারণ ও কার্যনির্বাহী — উভয় ধরনের সভার বিবরণী দেখার অনুমতিপ্রাপ্ত।' : 'You have access to both Member and Executive meetings.')
+            : (isBn ? 'আপনি সক্রিয় সদস্য হিসেবে অনুমোদিত সাধারণ সভার কার্যবিবরণী দেখছেন।' : 'Showing member-accessible meetings.')}
+        </span>
+      </div>
+
       {downloadNote && (
         <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -144,13 +219,14 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ meetings, onCreateMe
 
       {/* Meetings List */}
       <div className="space-y-3">
-        {meetings.length === 0 ? (
+        {visibleMeetings.length === 0 ? (
           <div className="bg-white rounded-2xl p-8 text-center text-slate-400 border border-slate-200 text-xs font-semibold">
-            {isBn ? 'এখনও কোনো সভার তথ্য যুক্ত হয়নি।' : 'No meetings recorded yet.'}
+            {isBn ? 'আপনার অ্যাক্সেস অনুযায়ী কোনো সভার তথ্য পাওয়া যায়নি।' : 'No accessible meetings recorded yet.'}
           </div>
         ) : (
-          meetings.map(meeting => {
+          visibleMeetings.map(meeting => {
             const isExpanded = expandedMeetingId === meeting.id;
+            const vis = meeting.visibility || (meeting.type === 'executive' ? 'executive' : 'members');
 
             return (
               <div
@@ -163,7 +239,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ meetings, onCreateMe
                   className="p-4 cursor-pointer hover:bg-slate-50/70 transition flex items-start justify-between gap-3"
                 >
                   <div className="space-y-1.5 min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
                           meeting.status === 'upcoming'
@@ -174,6 +250,18 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ meetings, onCreateMe
                         {meeting.status === 'upcoming'
                           ? (isBn ? 'আসন্ন' : 'Upcoming')
                           : (isBn ? 'সম্পন্ন' : 'Completed')}
+                      </span>
+
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                          vis === 'executive'
+                            ? 'bg-purple-100 text-purple-800 border border-purple-200'
+                            : 'bg-blue-50 text-blue-700 border border-blue-200'
+                        }`}
+                      >
+                        {vis === 'executive'
+                          ? (isBn ? 'কার্যনির্বাহী সংরক্ষিত' : 'Executive Only')
+                          : (isBn ? 'সদস্য সংরক্ষিত' : 'Members Only')}
                       </span>
 
                       <span className="text-[11px] font-mono text-slate-400">
@@ -244,7 +332,7 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ meetings, onCreateMe
                     <div className="flex items-center justify-between pt-2 border-t border-slate-200">
                       <span className="text-slate-500 flex items-center gap-1">
                         <Users className="w-3.5 h-3.5" />
-                        <span>{meeting.attendeesCount} {isBn ? 'জন সদস্য উপস্থিত' : 'Attendees'}</span>
+                        <span>{meeting.attendeesCount ?? 0} {isBn ? 'জন সদস্য উপস্থিত' : 'Attendees'}</span>
                       </span>
 
                       <button
@@ -282,6 +370,41 @@ export const MeetingsPage: React.FC<MeetingsPageProps> = ({ meetings, onCreateMe
                 placeholder="মাসিক সাধারণ সভা (সেপ্টেম্বর ২০২৬)"
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl"
               />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">{isBn ? 'সভার ধরন' : 'Type'}</label>
+                <select
+                  value={formData.type}
+                  onChange={e => {
+                    const nextType = e.target.value as Meeting['type'];
+                    setFormData({
+                      ...formData,
+                      type: nextType,
+                      visibility: nextType === 'executive' ? 'executive' : 'members',
+                    });
+                  }}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
+                >
+                  <option value="monthly">{isBn ? 'মাসিক সভা' : 'Monthly'}</option>
+                  <option value="executive">{isBn ? 'কার্যনির্বাহী সভা' : 'Executive'}</option>
+                  <option value="annual_general">{isBn ? 'বার্ষিক সাধারণ সভা' : 'Annual General'}</option>
+                  <option value="special">{isBn ? 'বিশেষ সভা' : 'Special'}</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">{isBn ? 'অ্যাক্সেস সীমা' : 'Visibility'}</label>
+                <select
+                  value={formData.visibility}
+                  onChange={e => setFormData({ ...formData, visibility: e.target.value as 'members' | 'executive' })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
+                >
+                  <option value="members">{isBn ? 'সকল সক্রিয় সদস্য' : 'Active Members'}</option>
+                  <option value="executive">{isBn ? 'কেবল কার্যনির্বাহী/অ্যাডমিন' : 'Executive / Admin Only'}</option>
+                </select>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2">

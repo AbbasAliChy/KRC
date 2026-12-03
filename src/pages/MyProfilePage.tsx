@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { Badge } from '../components/common/Badge';
+import { MemberAvatar } from '../components/common/MemberAvatar';
 import { DigitalMemberCard } from '../components/common/DigitalMemberCard';
 import { EditProfileModal } from '../components/forms/EditProfileModal';
 import { dataService } from '../services/dataService';
@@ -181,12 +182,16 @@ export const MyProfilePage: React.FC<MyProfilePageProps> = ({ onLogout, onNaviga
       {/* Profile Header Card */}
       <div className="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-xs text-center space-y-3 relative overflow-hidden">
         <div className="relative w-20 h-20 mx-auto rounded-full p-1 bg-white shadow-md border-2 border-blue-600">
-          <img
+          <MemberAvatar
             src={currentUser.avatarUrl}
-            alt={currentUser.fullName}
-            className="w-full h-full object-cover rounded-full"
+            name={currentUser.fullName}
+            className="w-full h-full object-cover rounded-full text-lg"
           />
-          <span className="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-emerald-500 border border-white"></span>
+          <span
+            className={`absolute bottom-0 right-0 w-4 h-4 rounded-full border border-white ${
+              currentUser.status === 'Active' ? 'bg-emerald-500' : 'bg-amber-500'
+            }`}
+          ></span>
         </div>
 
         <div className="space-y-0.5">

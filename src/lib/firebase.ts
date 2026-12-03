@@ -322,12 +322,16 @@ export async function logOutFirebase(): Promise<void> {
   await fbSignOut(auth);
 }
 
-export async function ensureAdminRecord(uid: string, email: string): Promise<void> {
+export async function ensureAdminRecord(
+  uid: string,
+  email: string,
+  role: 'admin' | 'super_admin' = 'super_admin'
+): Promise<void> {
   try {
     await setDoc(doc(db, 'admins', uid), {
       uid,
       email: email.toLowerCase(),
-      role: 'super_admin',
+      role,
       updatedAt: new Date().toISOString(),
     });
   } catch (e) {

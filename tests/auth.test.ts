@@ -1,0 +1,209 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+const mockState = vi.hoisted(() => ({
+  currentUser: null as null | { uid: string; email: string; emailVerified: boolean },
+  docs: new Map<string, Record<string, unknown>>(),
+  batches: [] as Array<{
+    sets: Array<{ path: string; data: Record<string, unknown> }>;
+    deletes: Array<{ path: string }>;
+  }>,
+}));
+
+vi.mock('../src/lib/firebase', () => ({
+  auth: {
+    get currentUser() {
+      return mockState.currentUser;
+    },
+  },
+  db: {},
+  OperationType: {
+    CREATE: 'create',
+    UPDATE: 'update',
+    DELETE: 'delete',
+    LIST: 'list',
+    GET: 'get',
+    WRITE: 'write',
+  },
+  handleFirestoreError: (err: unknown) => {
+    throw err;
+  },
+  diagnoseFirebaseConnection: vi.fn(async () => ({ connected: true, latencyMs: 10 })),
+}));
+
+vi.mock('firebase/firestore', () => ({
+  collection: (_db: unknown, name: string) => ({ path: name }),
+  doc: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
+  query: (col: { path: string }, ...filters: unknown[]) => ({ path: col.path, filters }),
+  where: (field: string, op: string, value: unknown) => ({ field, op, value }),
+  getDoc: vi.fn(async (ref: { path: string }) => {
+    const data = mockState.docs.get(ref.path);
+    return {
+      exists: () => Boolean(data),
+      data: () => data,
+    };
+  }),
+  getDocs: vi.fn(async (target: { path: string }) => {
+    const prefix = `${target.path}/`;
+    const matched = Array.from(mockState.docs.entries())
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([, val]) => ({ data: () => val }));
+    return {
+      forEach: (cb: (snap: { data: () => Record<string, unknown> }) => void) => {
+        matched.forEach(cb);
+      },
+    };
+  }),
+  setDoc: vi.fn(async (ref: { path: string }, data: Record<string, unknown>) => {
+    mockState.docs.set(ref.path, data);
+  }),
+  deleteDoc: vi.fn(async (ref: { path: string }) => {
+    mockState.docs.delete(ref.path);
+  }),
+  writeBatch: vi.fn(() => {
+    const ops = {
+      sets: [] as Array<{ path: string; data: Record<string, unknown> }>,
+      deletes: [] as Array<{ path: string }>,
+      set(ref: { path: string }, data: Record<string, unknown>) {
+        ops.sets.push({ path: ref.path, data });
+        mockState.docs.set(ref.path, data);
+      },
+      delete(ref: { path: string }) {
+        ops.deletes.push({ path: ref.path });
+        mockState.docs.delete(ref.path);
+      },
+      commit: async () => {
+        mockState.batches.push(ops);
+      },
+    };
+    return ops;
+  }),
+}));
+
+import { dataService, STORAGE_KEYS, normalizeMemberId } from '../src/services/dataService';
+
+describe('Authentication, Cross-Device Member ID & Logout Cache Security', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    mockState.currentUser = null;
+    mockState.docs.clear();
+    mockState.batches = [];
+  });
+
+  it('normalizes Member IDs consistently for cross-device lookups', () => {
+    expect(normalizeMemberId(' krc-26-1024 ')).toBe('KRC-26-1024');
+    expect(normalizeMemberId('KRC_DEV_001')).toBe('KRC_DEV_001');
+  });
+
+  it('resolves login email from cloud member_id_index even when localStorage is completely empty (new phone/browser)', async () => {
+    mockState.docs.set('member_id_index/KRC-26-1024', {
+      memberId: 'KRC-26-1024',
+      email: 'member1024@kanchanaclub.org',
+      uid: 'uid-1024',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    expect(localStorage.length).toBe(0);
+    const resolvedEmail = await dataService.resolveEmailByMemberId('krc-26-1024');
+    expect(resolvedEmail).toBe('member1024@kanchanaclub.org');
+  });
+
+  it('rejects duplicate proposed Member ID belonging to another UID', async () => {
+    mockState.docs.set('member_id_index/KRC-26-2001', {
+      memberId: 'KRC-26-2001',
+      email: 'other@example.com',
+      uid: 'uid-existing',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    await expect(
+      dataService.allocateUniqueMemberId('uid-new', 'krc-26-2001')
+    ).rejects.toThrow();
+  });
+
+  it('creates new non-master registrations as Pending guests with clean empty profile defaults', async () => {
+    mockState.currentUser = {
+      uid: 'uid-google-user',
+      email: 'newapplicant@gmail.com',
+      emailVerified: true,
+    };
+
+    const member = await dataService.registerMember({
+      id: 'uid-google-user',
+      fullName: 'নতুন আবেদনকারী',
+      fullNameEn: 'New Applicant',
+      mobile: '',
+      email: 'newapplicant@gmail.com',
+      address: '',
+      addressEn: '',
+      isVerifiedMasterAdmin: false,
+    });
+
+    expect(member.role).toBe('guest');
+    expect(member.status).toBe('Pending');
+    expect(member.address).toBe('');
+    expect(member.avatarUrl).toBe('');
+    expect(member.dateOfBirth).toBeUndefined();
+    expect(mockState.docs.get(`member_id_index/${normalizeMemberId(member.memberId)}`)).toMatchObject({
+      email: 'newapplicant@gmail.com',
+      uid: 'uid-google-user',
+    });
+  });
+
+  it('grants super_admin & Active status only for verified master admin bootstrap', async () => {
+    mockState.currentUser = {
+      uid: 'uid-master',
+      email: 'abbasalictg01815@gmail.com',
+      emailVerified: true,
+    };
+
+    const master = await dataService.registerMember({
+      id: 'uid-master',
+      fullName: 'Engr. Abbas Ali',
+      fullNameEn: 'Engr. Abbas Ali',
+      mobile: '01815000001',
+      email: 'abbasalictg01815@gmail.com',
+      address: '',
+      addressEn: '',
+      proposedMemberId: 'KRC-DEV-001',
+      isVerifiedMasterAdmin: true,
+    });
+
+    expect(master.role).toBe('super_admin');
+    expect(master.status).toBe('Active');
+    expect(master.memberId).toBe('KRC-DEV-001');
+  });
+
+  it('clears all sensitive localStorage cache entries on logout while preserving onboarding flag', () => {
+    localStorage.setItem('krc_onboarded', 'true');
+    localStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify([{ id: '1', mobile: '01800000000' }]));
+    localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify([{ id: 'tx1', amount: 50000 }]));
+    localStorage.setItem(STORAGE_KEYS.BLOOD_DONORS, JSON.stringify([{ id: 'bd1', phone: '01700000000' }]));
+    localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify([{ id: 'm1', title: 'Secret' }]));
+    localStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, JSON.stringify([{ id: 'n1', title: 'Alert' }]));
+    localStorage.setItem('krc_custom_sensitive_cache', 'leak');
+
+    dataService.clearAllLocalCache();
+
+    expect(localStorage.getItem('krc_onboarded')).toBe('true');
+    expect(localStorage.getItem(STORAGE_KEYS.MEMBERS)).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEYS.TRANSACTIONS)).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEYS.BLOOD_DONORS)).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEYS.MEETINGS)).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEYS.NOTIFICATIONS)).toBeNull();
+    expect(localStorage.getItem('krc_custom_sensitive_cache')).toBeNull();
+  });
+
+  it('blocks unauthenticated sync/async access to members, finance, blood donors, meetings, and notifications', async () => {
+    mockState.currentUser = null;
+    localStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify([{ id: 'm1' }]));
+    localStorage.setItem(STORAGE_KEYS.BLOOD_DONORS, JSON.stringify([{ id: 'b1' }]));
+    localStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, JSON.stringify([{ id: 'n1' }]));
+
+    expect(dataService.getMembersSync()).toEqual([]);
+    expect(dataService.getBloodDonors()).toEqual([]);
+    expect(dataService.getNotifications()).toEqual([]);
+    expect(dataService.getMeetings('member', 'Active')).toEqual([]);
+    expect(() => dataService.getTransactions('member')).toThrow();
+    await expect(dataService.fetchTransactions('member')).rejects.toThrow();
+  });
+});

@@ -49,7 +49,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 
-const STORAGE_KEYS = {
+export const STORAGE_KEYS = {
   MEMBERS: 'krc_live_v4_members',
   COMMITTEES: 'krc_live_v4_committees',
   NOTICES: 'krc_live_v4_notices',
@@ -64,8 +64,15 @@ const STORAGE_KEYS = {
   BLOOD_DONORS: 'krc_live_v4_blood_donors',
 };
 
-const DEFAULT_AVATAR_URL =
-  'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=400&h=400&q=80';
+const EXECUTIVE_ROLES: UserRole[] = [
+  'super_admin',
+  'admin',
+  'secretary',
+  'treasurer',
+  'committee_member',
+];
+
+const STAFF_ROLES: UserRole[] = ['super_admin', 'admin', 'secretary'];
 
 export function isValidHttpUrl(url: string): boolean {
   if (!url || url === '#') return false;
@@ -92,6 +99,26 @@ export function escapeCsvCell(value: unknown): string {
   return `"${str.replace(/"/g, '""')}"`;
 }
 
+export function normalizeMemberId(rawId: string): string {
+  return rawId
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+}
+
+function generateCandidateMemberId(): string {
+  const yearShort = String(new Date().getFullYear()).slice(-2);
+  let randomNum = 0;
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    randomNum = 1000 + (arr[0] % 9000);
+  } else {
+    randomNum = 1000 + Math.floor(Math.random() * 9000);
+  }
+  return `KRC-${yearShort}-${randomNum}`;
+}
+
 function clampStr(val: string | undefined, maxLen: number): string | undefined {
   if (val === undefined) return undefined;
   return val.trim().slice(0, maxLen);
@@ -114,7 +141,7 @@ function toDirectoryEntry(member: UserProfile) {
     fullName: clampStr(member.fullName, 100) || 'Member',
     fullNameEn: clampStr(member.fullNameEn || member.fullName, 100) || 'Member',
     status: member.status,
-    avatarUrl: sanitizeUrlOrFallback(member.avatarUrl, DEFAULT_AVATAR_URL),
+    avatarUrl: sanitizeUrlOrFallback(member.avatarUrl, ''),
     bloodGroup: clampStr(member.bloodGroup, 20),
     joinedDate: clampStr(member.joinedDate, 50),
     joinedDateEn: clampStr(member.joinedDateEn, 50),
@@ -141,6 +168,30 @@ function saveToStorage<T>(key: string, data: T): void {
   }
 }
 
+function isAlbumVisibleToActor(
+  album: Album,
+  isStaff: boolean,
+  isActiveMember: boolean
+): boolean {
+  const vis = album.visibility || 'members';
+  if (isStaff) return true;
+  if (vis === 'public') return true;
+  if (vis === 'members') return isActiveMember;
+  return false;
+}
+
+function isMeetingVisibleToActor(
+  meeting: Meeting,
+  isExecutive: boolean,
+  isActiveMember: boolean
+): boolean {
+  if (!auth.currentUser) return false;
+  const vis = meeting.visibility || (meeting.type === 'executive' ? 'executive' : 'members');
+  if (isExecutive) return true;
+  if (vis === 'members') return isActiveMember;
+  return false;
+}
+
 class DataService {
   private lastDatabaseError: string | null = null;
 
@@ -157,15 +208,106 @@ class DataService {
   }
 
   // ==========================================
+  // CROSS-DEVICE MEMBER ID LOOKUP & UNIQUENESS
+  // ==========================================
+  async resolveEmailByMemberId(rawMemberId: string): Promise<string | null> {
+    const normalized = normalizeMemberId(rawMemberId);
+    if (!normalized) return null;
+
+    // 1. Check cloud member_id_index (works cleanly on fresh devices/browsers)
+    try {
+      const idxSnap = await getDoc(doc(db, 'member_id_index', normalized));
+      if (idxSnap.exists()) {
+        const data = idxSnap.data() as { email?: string };
+        if (data.email) return data.email.trim();
+      }
+    } catch (e) {
+      console.warn('Cloud member_id_index lookup failed:', e);
+    }
+
+    // 2. Fallback to authenticated local cache if same session already cached it
+    if (auth.currentUser) {
+      const localMatch = this.getMemberById(rawMemberId);
+      if (localMatch?.email) return localMatch.email;
+    }
+
+    return null;
+  }
+
+  async ensureMemberIdIndex(member: UserProfile): Promise<void> {
+    if (!auth.currentUser || auth.currentUser.uid !== member.id) return;
+    if (!member.memberId || !member.email) return;
+    const normalized = normalizeMemberId(member.memberId);
+    if (!normalized) return;
+
+    try {
+      const ref = doc(db, 'member_id_index', normalized);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          memberId: member.memberId.trim().slice(0, 30),
+          email: member.email.trim().toLowerCase().slice(0, 120),
+          uid: member.id,
+          updatedAt: new Date().toISOString().slice(0, 50),
+        });
+      }
+    } catch (e) {
+      console.warn('Could not sync member_id_index:', e);
+    }
+  }
+
+  async allocateUniqueMemberId(uid: string, proposedId?: string): Promise<string> {
+    if (proposedId && proposedId.trim()) {
+      const cleanProposed = proposedId.trim().slice(0, 30);
+      const normalized = normalizeMemberId(cleanProposed);
+      if (!normalized) {
+        throw new Error('সদস্য আইডি ফরম্যাট সঠিক নয়। শুধুমাত্র ইংরেজি অক্ষর, সংখ্যা ও হাইফেন ব্যবহার করুন।');
+      }
+
+      const snap = await getDoc(doc(db, 'member_id_index', normalized));
+      if (snap.exists()) {
+        const data = snap.data() as { uid?: string };
+        if (data.uid && data.uid !== uid) {
+          throw new Error('এই সদস্য আইডিটি ইতিমধ্যে অন্য সদস্য ব্যবহার করছেন। অনুগ্রহ করে ভিন্ন আইডি দিন।');
+        }
+      }
+      return cleanProposed;
+    }
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const candidate = generateCandidateMemberId();
+      const normalized = normalizeMemberId(candidate);
+      try {
+        const snap = await getDoc(doc(db, 'member_id_index', normalized));
+        if (!snap.exists()) {
+          return candidate;
+        }
+      } catch (err) {
+        // Fallback check if offline/transient lookup error; still prefer random non-colliding ID
+        console.warn('Member ID uniqueness probe warning:', err);
+        return candidate;
+      }
+    }
+
+    return `KRC-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+  }
+
+  // ==========================================
   // MEMBERS MANAGEMENT
   // ==========================================
-  async getMembers(actorRole?: UserRole, currentUid?: string): Promise<UserProfile[]> {
-    const cached = this.getMembersSync();
+  async getMembers(
+    actorRole?: UserRole,
+    currentUid?: string,
+    actorStatus?: MemberStatus
+  ): Promise<UserProfile[]> {
     if (!auth.currentUser) {
       return [];
     }
 
+    const cached = this.getMembersSync();
     const isAdminActor = Boolean(actorRole && ['admin', 'super_admin'].includes(actorRole));
+    const isActiveMemberActor = isAdminActor || actorStatus === 'Active';
+
     try {
       if (isAdminActor) {
         const snapshot = await getDocs(collection(db, 'members'));
@@ -177,46 +319,49 @@ class DataService {
         return remoteMembers;
       }
 
-      // Non-admins read non-PII directory cards + merge their own private profile
-      const dirSnap = await getDocs(collection(db, 'member_directory'));
-      const directoryMembers: UserProfile[] = [];
-      dirSnap.forEach(docSnap => {
-        const d = docSnap.data();
-        directoryMembers.push({
-          id: d.id,
-          memberId: d.memberId,
-          fullName: d.fullName,
-          fullNameEn: d.fullNameEn || d.fullName,
-          email: '',
-          mobile: '',
-          address: '',
-          addressEn: '',
-          role: 'member',
-          status: d.status,
-          avatarUrl: d.avatarUrl || DEFAULT_AVATAR_URL,
-          bloodGroup: d.bloodGroup,
-          joinedDate: d.joinedDate || '',
-          joinedDateEn: d.joinedDateEn || '',
-          designation: d.designation,
-          designationEn: d.designationEn,
+      const resultMembers: UserProfile[] = [];
+
+      if (isActiveMemberActor) {
+        // Approved active non-admin members read non-PII directory cards
+        const dirSnap = await getDocs(collection(db, 'member_directory'));
+        dirSnap.forEach(docSnap => {
+          const d = docSnap.data();
+          resultMembers.push({
+            id: d.id,
+            memberId: d.memberId,
+            fullName: d.fullName,
+            fullNameEn: d.fullNameEn || d.fullName,
+            email: '',
+            mobile: '',
+            address: '',
+            addressEn: '',
+            role: 'member',
+            status: d.status,
+            avatarUrl: d.avatarUrl || '',
+            bloodGroup: d.bloodGroup,
+            joinedDate: d.joinedDate || '',
+            joinedDateEn: d.joinedDateEn || '',
+            designation: d.designation,
+            designationEn: d.designationEn,
+          });
         });
-      });
+      }
 
       if (currentUid) {
         const ownSnap = await getDoc(doc(db, 'members', currentUid));
         if (ownSnap.exists()) {
           const ownData = ownSnap.data() as UserProfile;
-          const idx = directoryMembers.findIndex(m => m.id === ownData.id);
+          const idx = resultMembers.findIndex(m => m.id === ownData.id);
           if (idx !== -1) {
-            directoryMembers[idx] = ownData;
+            resultMembers[idx] = ownData;
           } else {
-            directoryMembers.unshift(ownData);
+            resultMembers.unshift(ownData);
           }
         }
       }
 
-      saveToStorage(STORAGE_KEYS.MEMBERS, directoryMembers);
-      return directoryMembers;
+      saveToStorage(STORAGE_KEYS.MEMBERS, resultMembers);
+      return resultMembers;
     } catch (error) {
       console.warn('Could not fetch members from Firestore, using cached records:', error);
     }
@@ -224,6 +369,9 @@ class DataService {
   }
 
   getMembersSync(): UserProfile[] {
+    if (!auth.currentUser) {
+      return [];
+    }
     return loadFromStorage(STORAGE_KEYS.MEMBERS, initialMembers);
   }
 
@@ -240,6 +388,7 @@ class DataService {
   }
 
   async fetchMemberFromCloud(id: string): Promise<UserProfile | null> {
+    if (!auth.currentUser) return null;
     try {
       const snap = await getDoc(doc(db, 'members', id));
       if (snap.exists()) {
@@ -276,19 +425,49 @@ class DataService {
 
     const members = this.getMembersSync();
     const index = members.findIndex(m => m.id === id);
-    if (index === -1) {
+    const target = index !== -1 ? members[index] : await this.fetchMemberFromCloud(id);
+    if (!target) {
       throw new Error('সদস্য পাওয়া যায়নি।');
     }
 
+    if (target.role === 'super_admin') {
+      throw new Error('সুরক্ষিত অ্যাকাউন্ট: সুপার অ্যাডমিনের স্ট্যাটাস পরিবর্তন করা যাবে না।');
+    }
+
+    if (target.role === 'admin' && actorRole !== 'super_admin') {
+      throw new Error('নিরাপত্তা নিয়ম লঙ্ঘন: একজন অ্যাডমিন অন্য অ্যাডমিনের ক্ষমতা বা স্ট্যাটাস পরিবর্তন করতে পারেন না।');
+    }
+
+    const updatedRole: UserRole =
+      status === 'Active' && target.role === 'guest' ? 'member' : target.role;
+
     const updatedMember: UserProfile = {
-      ...members[index],
+      ...target,
       status,
-      role: status === 'Active' && members[index].role === 'guest' ? 'member' : members[index].role,
+      role: updatedRole,
+      designation:
+        status === 'Active' && (!target.designation || target.designation === 'আবেদনকারী')
+          ? 'সাধারণ সদস্য'
+          : target.designation,
+      designationEn:
+        status === 'Active' && (!target.designationEn || target.designationEn === 'Applicant')
+          ? 'General Member'
+          : target.designationEn,
     };
 
     const batch = writeBatch(db);
     batch.set(doc(db, 'members', id), cleanForFirestore(updatedMember as unknown as Record<string, unknown>));
     batch.set(doc(db, 'member_directory', id), toDirectoryEntry(updatedMember));
+
+    const normId = normalizeMemberId(updatedMember.memberId);
+    if (normId && updatedMember.email) {
+      batch.set(doc(db, 'member_id_index', normId), {
+        memberId: updatedMember.memberId,
+        email: updatedMember.email.trim().toLowerCase(),
+        uid: updatedMember.id,
+        updatedAt: new Date().toISOString().slice(0, 50),
+      });
+    }
 
     const path = `members/${id}`;
     try {
@@ -297,7 +476,11 @@ class DataService {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
 
-    members[index] = updatedMember;
+    if (index !== -1) {
+      members[index] = updatedMember;
+    } else {
+      members.unshift(updatedMember);
+    }
     saveToStorage(STORAGE_KEYS.MEMBERS, members);
 
     this.addNotification({
@@ -311,6 +494,101 @@ class DataService {
     return updatedMember;
   }
 
+  async assignMemberRole(
+    id: string,
+    newRole: UserRole,
+    actorRole?: UserRole,
+    actorId?: string
+  ): Promise<UserProfile> {
+    if (actorRole !== 'super_admin') {
+      throw new Error(
+        'অননুমোদিত অ্যাক্সেস: কেবলমাত্র সুপার অ্যাডমিন প্রশাসনিক ভূমিকা বা নতুন অ্যাডমিন নিয়োগ ও পরিবর্তন করতে পারেন।'
+      );
+    }
+
+    if (newRole === 'super_admin') {
+      throw new Error('সুপার অ্যাডমিন পদবি অন্য কাউকে প্রদান করা যাবে না।');
+    }
+
+    if (actorId && actorId === id) {
+      throw new Error('নিরাপত্তা নিয়ম লঙ্ঘন: সুপার অ্যাডমিন নিজের ভূমিকা এখানে পরিবর্তন করতে পারবেন না।');
+    }
+
+    const members = this.getMembersSync();
+    const index = members.findIndex(m => m.id === id);
+    const target = index !== -1 ? members[index] : await this.fetchMemberFromCloud(id);
+    if (!target) {
+      throw new Error('সদস্য পাওয়া যায়নি।');
+    }
+
+    if (target.role === 'super_admin') {
+      throw new Error('সুরক্ষিত অ্যাকাউন্ট: সুপার অ্যাডমিনের ক্ষমতা পরিবর্তন করা যাবে না।');
+    }
+
+    const roleTitles: Record<UserRole, { bn: string; en: string }> = {
+      guest: { bn: 'আবেদনকারী', en: 'Applicant' },
+      member: { bn: 'সাধারণ সদস্য', en: 'General Member' },
+      committee_member: { bn: 'কমিটি সদস্য', en: 'Committee Member' },
+      treasurer: { bn: 'অর্থ সম্পাদক', en: 'Treasurer' },
+      secretary: { bn: 'সাধারণ সম্পাদক', en: 'Secretary' },
+      admin: { bn: 'ক্লাব অ্যাডমিন', en: 'Club Admin' },
+      super_admin: { bn: 'সুপার অ্যাডমিন', en: 'Super Admin' },
+    };
+
+    const nextStatus: MemberStatus =
+      newRole === 'guest' ? 'Pending' : target.status === 'Pending' ? 'Active' : target.status;
+
+    const updatedMember: UserProfile = {
+      ...target,
+      role: newRole,
+      status: nextStatus,
+      designation: roleTitles[newRole].bn,
+      designationEn: roleTitles[newRole].en,
+    };
+
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'members', id),
+      cleanForFirestore(updatedMember as unknown as Record<string, unknown>)
+    );
+    batch.set(doc(db, 'member_directory', id), toDirectoryEntry(updatedMember));
+
+    if (newRole === 'admin') {
+      batch.set(doc(db, 'admins', id), {
+        uid: id,
+        email: (target.email || '').toLowerCase(),
+        role: 'admin',
+        updatedAt: new Date().toISOString().slice(0, 50),
+      });
+    } else if (target.role === 'admin') {
+      batch.delete(doc(db, 'admins', id));
+    }
+
+    const path = `members/${id}`;
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+
+    if (index !== -1) {
+      members[index] = updatedMember;
+    } else {
+      members.unshift(updatedMember);
+    }
+    saveToStorage(STORAGE_KEYS.MEMBERS, members);
+
+    this.addNotification({
+      title: `পদবি/রোল হালনাগাদ: ${updatedMember.fullName}`,
+      titleEn: `Role updated: ${updatedMember.fullNameEn}`,
+      message: `নতুন ভূমিকা "${roleTitles[newRole].bn}" নির্ধারণ করা হয়েছে।`,
+      messageEn: `Role changed to "${roleTitles[newRole].en}".`,
+      type: 'info',
+    });
+
+    return updatedMember;
+  }
+
   async updateMemberProfile(
     updated: Partial<UserProfile> & { id: string },
     actorRole?: UserRole,
@@ -318,22 +596,31 @@ class DataService {
   ): Promise<UserProfile> {
     const members = this.getMembersSync();
     const index = members.findIndex(m => m.id === updated.id);
-    let target = index !== -1 ? members[index] : await this.fetchMemberFromCloud(updated.id);
+    const target = index !== -1 ? members[index] : await this.fetchMemberFromCloud(updated.id);
 
     if (!target) {
       throw new Error('সদস্য প্রোফাইল পাওয়া যায়নি।');
     }
 
+    const isSuperAdminActor = actorRole === 'super_admin';
     const isAdminActor = Boolean(actorRole && ['admin', 'super_admin'].includes(actorRole));
 
     if ((updated.role && updated.role !== target.role) || (updated.status && updated.status !== target.status)) {
       if (!isAdminActor) {
         throw new Error('অননুমোদিত: সাধারণ সদস্য নিজের ভূমিকা বা স্ট্যাটাস পরিবর্তন করতে পারেন না।');
       }
+      if (!isSuperAdminActor && (updated.role === 'admin' || updated.role === 'super_admin')) {
+        throw new Error('অননুমোদিত: কেবলমাত্র সুপার অ্যাডমিন নতুন অ্যাডমিন নিয়োগ করতে পারেন।');
+      }
     }
 
-    if (actorId && actorId !== target.id && !isAdminActor) {
-      throw new Error('অননুমোদিত: আপনি অন্যের প্রোফাইল সম্পাদনা করতে পারেন না।');
+    if (actorId && actorId !== target.id) {
+      if (!isAdminActor) {
+        throw new Error('অননুমোদিত: আপনি অন্যের প্রোফাইল সম্পাদনা করতে পারেন না।');
+      }
+      if (!isSuperAdminActor && ['admin', 'super_admin'].includes(target.role)) {
+        throw new Error('অননুমোদিত: একজন অ্যাডমিন অন্য অ্যাডমিন বা সুপার অ্যাডমিনের তথ্য পরিবর্তন করতে পারেন না।');
+      }
     }
 
     const sanitizedUpdate: Partial<UserProfile> = {
@@ -345,7 +632,10 @@ class DataService {
       addressEn: updated.addressEn !== undefined ? clampStr(updated.addressEn, 250) : target.addressEn,
       occupation: updated.occupation !== undefined ? clampStr(updated.occupation, 100) : target.occupation,
       occupationEn: updated.occupationEn !== undefined ? clampStr(updated.occupationEn, 100) : target.occupationEn,
-      avatarUrl: updated.avatarUrl !== undefined ? sanitizeUrlOrFallback(updated.avatarUrl, target.avatarUrl) : target.avatarUrl,
+      avatarUrl:
+        updated.avatarUrl !== undefined
+          ? sanitizeUrlOrFallback(updated.avatarUrl, '')
+          : target.avatarUrl,
       email: isAdminActor && updated.email ? clampStr(updated.email, 120) : target.email,
     };
 
@@ -391,24 +681,24 @@ class DataService {
 
     const uid = data.id || auth.currentUser.uid;
     const members = this.getMembersSync();
-    const nextNumber = members.length + 1;
-    const memberId = clampStr(data.proposedMemberId, 30) || `KRC-${String(nextNumber).padStart(3, '0')}`;
-
+    const memberId = await this.allocateUniqueMemberId(uid, data.proposedMemberId);
     const isMaster = Boolean(data.isVerifiedMasterAdmin);
+
+    const normalizedEmail = clampStr(data.email, 120)?.toLowerCase() || '';
 
     const newMember: UserProfile = {
       id: uid,
       memberId,
       fullName: clampStr(data.fullName, 100) || 'সদস্য',
       fullNameEn: clampStr(data.fullNameEn || data.fullName, 100) || 'Member',
-      mobile: clampStr(data.mobile, 25) || '01800-000000',
-      email: clampStr(data.email, 120) || '',
-      address: clampStr(data.address, 250) || 'কাঞ্চনা, সাতকানিয়া, চট্টগ্রাম',
-      addressEn: clampStr(data.addressEn || data.address, 250) || 'Kanchana, Satkania, Chittagong',
-      dateOfBirth: clampStr(data.dateOfBirth, 30),
+      mobile: clampStr(data.mobile, 25) || '',
+      email: normalizedEmail,
+      address: clampStr(data.address, 250) || '',
+      addressEn: clampStr(data.addressEn || data.address, 250) || '',
+      dateOfBirth: clampStr(data.dateOfBirth, 30) || undefined,
       role: isMaster ? 'super_admin' : 'guest',
       status: isMaster ? 'Active' : 'Pending',
-      avatarUrl: sanitizeUrlOrFallback(data.avatarUrl, DEFAULT_AVATAR_URL),
+      avatarUrl: sanitizeUrlOrFallback(data.avatarUrl, ''),
       joinedDate: '২০২৬',
       joinedDateEn: '2026',
       designation: isMaster ? 'সিস্টেম ডেভেলপার ও সুপার অ্যাডমিন' : 'আবেদনকারী',
@@ -419,6 +709,16 @@ class DataService {
     const batch = writeBatch(db);
     batch.set(doc(db, 'members', newMember.id), cleanForFirestore(newMember as unknown as Record<string, unknown>));
     batch.set(doc(db, 'member_directory', newMember.id), toDirectoryEntry(newMember));
+
+    const normId = normalizeMemberId(memberId);
+    if (normId && normalizedEmail) {
+      batch.set(doc(db, 'member_id_index', normId), {
+        memberId,
+        email: normalizedEmail,
+        uid: newMember.id,
+        updatedAt: new Date().toISOString().slice(0, 50),
+      });
+    }
 
     const path = `members/${newMember.id}`;
     try {
@@ -482,7 +782,7 @@ class DataService {
   }
 
   async createNotice(noticeData: Omit<Notice, 'id'>, actorRole?: UserRole): Promise<Notice> {
-    if (!actorRole || !['admin', 'super_admin', 'secretary'].includes(actorRole)) {
+    if (!actorRole || !STAFF_ROLES.includes(actorRole)) {
       throw new Error('অননুমোদিত: কেবলমাত্র সম্পাদক ও অ্যাডমিন নোটিশ প্রকাশ করতে পারেন।');
     }
 
@@ -500,7 +800,10 @@ class DataService {
       isPinned: Boolean(noticeData.isPinned),
       isNew: true,
       attachmentName: clampStr(noticeData.attachmentName, 200),
-      attachmentUrl: noticeData.attachmentUrl === '#' ? '#' : sanitizeUrlOrFallback(noticeData.attachmentUrl, undefined as unknown as string) || undefined,
+      attachmentUrl:
+        noticeData.attachmentUrl === '#'
+          ? '#'
+          : sanitizeUrlOrFallback(noticeData.attachmentUrl, undefined as unknown as string) || undefined,
     };
 
     const path = `notices/${newNotice.id}`;
@@ -527,7 +830,7 @@ class DataService {
   }
 
   async deleteNotice(id: string, actorRole?: UserRole): Promise<void> {
-    if (!actorRole || !['admin', 'super_admin', 'secretary'].includes(actorRole)) {
+    if (!actorRole || !STAFF_ROLES.includes(actorRole)) {
       throw new Error('অননুমোদিত: কেবলমাত্র সম্পাদক ও অ্যাডমিন নোটিশ ডিলিট করতে পারেন।');
     }
 
@@ -543,7 +846,7 @@ class DataService {
   }
 
   async togglePinNotice(id: string, actorRole?: UserRole): Promise<void> {
-    if (!actorRole || !['admin', 'super_admin', 'secretary'].includes(actorRole)) {
+    if (!actorRole || !STAFF_ROLES.includes(actorRole)) {
       throw new Error('অননুমোদিত: কেবলমাত্র সম্পাদক ও অ্যাডমিন নোটিশ পিন করতে পারেন।');
     }
 
@@ -584,7 +887,7 @@ class DataService {
 
       if (currentUid && events.length > 0) {
         await Promise.all(
-          events.map(async (ev) => {
+          events.map(async ev => {
             try {
               const rsvpSnap = await getDoc(doc(db, 'events', ev.id, 'rsvps', currentUid));
               ev.isUserRegistered = rsvpSnap.exists();
@@ -607,9 +910,20 @@ class DataService {
     return this.getEvents().find(e => e.id === id);
   }
 
-  async toggleEventRSVP(eventId: string, userId?: string, memberName?: string): Promise<ClubEvent> {
+  async toggleEventRSVP(
+    eventId: string,
+    userId?: string,
+    memberName?: string,
+    actorStatus?: MemberStatus,
+    actorRole?: UserRole
+  ): Promise<ClubEvent> {
     if (!userId || !auth.currentUser || auth.currentUser.uid !== userId) {
       throw new Error('ইভেন্টে অংশগ্রহণ নিশ্চিত করতে অনুগ্রহ করে প্রথমে লগইন করুন।');
+    }
+
+    const isAdminActor = Boolean(actorRole && ['admin', 'super_admin'].includes(actorRole));
+    if (!isAdminActor && actorStatus && actorStatus !== 'Active') {
+      throw new Error('সদস্যপদ অনুমোদিত হলে ইভেন্টে অংশগ্রহণ নিশ্চিত করতে পারবেন।');
     }
 
     const events = this.getEvents();
@@ -657,7 +971,7 @@ class DataService {
     eventData: Omit<ClubEvent, 'id' | 'participantsCount'>,
     actorRole?: UserRole
   ): Promise<ClubEvent> {
-    if (!actorRole || !['admin', 'super_admin', 'secretary'].includes(actorRole)) {
+    if (!actorRole || !STAFF_ROLES.includes(actorRole)) {
       throw new Error('অননুমোদিত: কেবলমাত্র সম্পাদক ও অ্যাডমিন ইভেন্ট তৈরি করতে পারেন।');
     }
 
@@ -709,22 +1023,46 @@ class DataService {
   }
 
   // ==========================================
-  // SPORTS & ALBUMS
+  // SPORTS & ALBUMS (WITH VISIBILITY ACCESS CONTROL)
   // ==========================================
   getSports(): SportsCompetition[] {
     return loadFromStorage(STORAGE_KEYS.SPORTS, initialSports);
   }
 
-  getAlbums(): Album[] {
-    return loadFromStorage(STORAGE_KEYS.ALBUMS, initialAlbums);
+  getAlbums(actorRole?: UserRole, actorStatus?: MemberStatus): Album[] {
+    const isStaff = Boolean(auth.currentUser && actorRole && STAFF_ROLES.includes(actorRole));
+    const isActiveMember = Boolean(auth.currentUser && (isStaff || actorStatus === 'Active'));
+    const all = loadFromStorage(STORAGE_KEYS.ALBUMS, initialAlbums);
+    return all.filter(alb => isAlbumVisibleToActor(alb, isStaff, isActiveMember));
   }
 
-  async fetchAlbums(): Promise<Album[]> {
-    const cached = this.getAlbums();
+  async fetchAlbums(actorRole?: UserRole, actorStatus?: MemberStatus): Promise<Album[]> {
+    const isStaff = Boolean(auth.currentUser && actorRole && STAFF_ROLES.includes(actorRole));
+    const isActiveMember = Boolean(auth.currentUser && (isStaff || actorStatus === 'Active'));
+    const cached = this.getAlbums(actorRole, actorStatus);
+
     try {
-      const snapshot = await getDocs(collection(db, 'albums'));
+      let snapshot;
+      if (isStaff) {
+        snapshot = await getDocs(collection(db, 'albums'));
+      } else if (isActiveMember) {
+        snapshot = await getDocs(
+          query(collection(db, 'albums'), where('visibility', 'in', ['public', 'members']))
+        );
+      } else {
+        snapshot = await getDocs(
+          query(collection(db, 'albums'), where('visibility', '==', 'public'))
+        );
+      }
+
       const albums: Album[] = [];
-      snapshot.forEach(docSnap => albums.push(docSnap.data() as Album));
+      snapshot.forEach(docSnap => {
+        const alb = docSnap.data() as Album;
+        albums.push({
+          ...alb,
+          visibility: alb.visibility || 'members',
+        });
+      });
       saveToStorage(STORAGE_KEYS.ALBUMS, albums);
       return albums;
     } catch (e) {
@@ -733,8 +1071,8 @@ class DataService {
     return cached;
   }
 
-  getAlbumById(id: string): Album | undefined {
-    return this.getAlbums().find(a => a.id === id);
+  getAlbumById(id: string, actorRole?: UserRole, actorStatus?: MemberStatus): Album | undefined {
+    return this.getAlbums(actorRole, actorStatus).find(a => a.id === id);
   }
 
   async addPhotoToAlbum(
@@ -742,7 +1080,7 @@ class DataService {
     photo: { url: string; caption: string; captionEn: string },
     actorRole?: UserRole
   ): Promise<void> {
-    if (!actorRole || !['admin', 'super_admin', 'secretary'].includes(actorRole)) {
+    if (!actorRole || !STAFF_ROLES.includes(actorRole)) {
       throw new Error('অননুমোদিত: কেবলমাত্র অনুমোদিত স্টাফ ফটো আপলোড করতে পারেন।');
     }
 
@@ -751,12 +1089,13 @@ class DataService {
       throw new Error('অনুগ্রহ করে একটি বৈধ https:// ছবির লিংক দিন।');
     }
 
-    const albums = this.getAlbums();
+    const albums = loadFromStorage(STORAGE_KEYS.ALBUMS, initialAlbums);
     const index = albums.findIndex(a => a.id === albumId);
     if (index === -1) return;
 
     const updatedAlbum: Album = {
       ...albums[index],
+      visibility: albums[index].visibility || 'members',
       photos: [
         {
           id: `p_${Date.now()}`,
@@ -786,9 +1125,10 @@ class DataService {
     category: Album['category'],
     year: string,
     coverImage: string,
-    actorRole?: UserRole
+    actorRole?: UserRole,
+    visibility: Album['visibility'] = 'members'
   ): Promise<Album> {
-    if (!actorRole || !['admin', 'super_admin', 'secretary'].includes(actorRole)) {
+    if (!actorRole || !STAFF_ROLES.includes(actorRole)) {
       throw new Error('অননুমোদিত: কেবলমাত্র অনুমোদিত স্টাফ অ্যালবাম তৈরি করতে পারেন।');
     }
 
@@ -799,6 +1139,7 @@ class DataService {
       category,
       year: clampStr(year, 20) || '2026',
       photoCount: 0,
+      visibility,
       coverImage: sanitizeUrlOrFallback(
         coverImage,
         'https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=800&q=80'
@@ -812,25 +1153,51 @@ class DataService {
       handleFirestoreError(err, OperationType.CREATE, `albums/${newAlbum.id}`);
     }
 
-    const albums = this.getAlbums();
+    const albums = loadFromStorage(STORAGE_KEYS.ALBUMS, initialAlbums);
     albums.unshift(newAlbum);
     saveToStorage(STORAGE_KEYS.ALBUMS, albums);
     return newAlbum;
   }
 
   // ==========================================
-  // MEETINGS
+  // MEETINGS (MEMBERS & EXECUTIVE ACCESS CONTROL)
   // ==========================================
-  getMeetings(): Meeting[] {
-    return loadFromStorage(STORAGE_KEYS.MEETINGS, initialMeetings);
+  getMeetings(actorRole?: UserRole, actorStatus?: MemberStatus): Meeting[] {
+    if (!auth.currentUser) return [];
+    const isExecutive = Boolean(actorRole && EXECUTIVE_ROLES.includes(actorRole));
+    const isActiveMember = isExecutive || actorStatus === 'Active';
+    if (!isActiveMember) return [];
+
+    const all = loadFromStorage(STORAGE_KEYS.MEETINGS, initialMeetings);
+    return all.filter(m => isMeetingVisibleToActor(m, isExecutive, isActiveMember));
   }
 
-  async fetchMeetings(): Promise<Meeting[]> {
-    const cached = this.getMeetings();
+  async fetchMeetings(actorRole?: UserRole, actorStatus?: MemberStatus): Promise<Meeting[]> {
+    if (!auth.currentUser) {
+      return [];
+    }
+
+    const isExecutive = Boolean(actorRole && EXECUTIVE_ROLES.includes(actorRole));
+    const isActiveMember = isExecutive || actorStatus === 'Active';
+
+    if (!isActiveMember) {
+      return [];
+    }
+
+    const cached = this.getMeetings(actorRole, actorStatus);
     try {
-      const snapshot = await getDocs(collection(db, 'meetings'));
+      const snapshot = isExecutive
+        ? await getDocs(collection(db, 'meetings'))
+        : await getDocs(query(collection(db, 'meetings'), where('visibility', '==', 'members')));
+
       const meetings: Meeting[] = [];
-      snapshot.forEach(docSnap => meetings.push(docSnap.data() as Meeting));
+      snapshot.forEach(docSnap => {
+        const mt = docSnap.data() as Meeting;
+        meetings.push({
+          ...mt,
+          visibility: mt.visibility || (mt.type === 'executive' ? 'executive' : 'members'),
+        });
+      });
       saveToStorage(STORAGE_KEYS.MEETINGS, meetings);
       return meetings;
     } catch (e) {
@@ -840,9 +1207,12 @@ class DataService {
   }
 
   async createMeeting(meetingData: Omit<Meeting, 'id'>, actorRole?: UserRole): Promise<Meeting> {
-    if (!actorRole || !['admin', 'super_admin', 'secretary'].includes(actorRole)) {
+    if (!actorRole || !STAFF_ROLES.includes(actorRole)) {
       throw new Error('অননুমোদিত: কেবলমাত্র সাধারণ সম্পাদক ও অ্যাডমিন সভা আহ্বান করতে পারেন।');
     }
+
+    const visibility: Meeting['visibility'] =
+      meetingData.visibility || (meetingData.type === 'executive' ? 'executive' : 'members');
 
     const newMeeting: Meeting = {
       id: `mt_${Date.now()}`,
@@ -856,6 +1226,7 @@ class DataService {
       location: clampStr(meetingData.location, 200) || '',
       locationEn: clampStr(meetingData.locationEn || meetingData.location, 200) || '',
       status: meetingData.status,
+      visibility,
       agenda: meetingData.agenda.slice(0, 30),
       agendaEn: meetingData.agendaEn.slice(0, 30),
       attendeesCount: meetingData.attendeesCount ?? 0,
@@ -867,14 +1238,14 @@ class DataService {
       handleFirestoreError(err, OperationType.CREATE, `meetings/${newMeeting.id}`);
     }
 
-    const meetings = this.getMeetings();
+    const meetings = loadFromStorage(STORAGE_KEYS.MEETINGS, initialMeetings);
     meetings.unshift(newMeeting);
     saveToStorage(STORAGE_KEYS.MEETINGS, meetings);
     return newMeeting;
   }
 
   // ==========================================
-  // FINANCE (Treasurer / Admin)
+  // FINANCE (Treasurer / Admin ONLY)
   // ==========================================
   computeFinanceSummary(transactions: FinancialTransaction[]): FinancialSummary {
     let totalIncome = 0;
@@ -921,14 +1292,14 @@ class DataService {
   }
 
   getTransactions(actorRole?: UserRole): FinancialTransaction[] {
-    if (!actorRole || !['treasurer', 'admin', 'super_admin'].includes(actorRole)) {
+    if (!auth.currentUser || !actorRole || !['treasurer', 'admin', 'super_admin'].includes(actorRole)) {
       throw new Error('অননুমোদিত: আর্থিক লেনদেন তালিকা কেবলমাত্র কোষাধ্যক্ষ ও অ্যাডমিনের জন্য উন্মুক্ত।');
     }
     return loadFromStorage(STORAGE_KEYS.TRANSACTIONS, initialTransactions);
   }
 
   async fetchTransactions(actorRole?: UserRole): Promise<FinancialTransaction[]> {
-    if (!actorRole || !['treasurer', 'admin', 'super_admin'].includes(actorRole)) {
+    if (!auth.currentUser || !actorRole || !['treasurer', 'admin', 'super_admin'].includes(actorRole)) {
       throw new Error('অননুমোদিত: আর্থিক লেনদেন তালিকা কেবলমাত্র কোষাধ্যক্ষ ও অ্যাডমিনের জন্য উন্মুক্ত।');
     }
     const cached = this.getTransactions(actorRole);
@@ -948,7 +1319,7 @@ class DataService {
     tx: Omit<FinancialTransaction, 'id'>,
     actorRole?: UserRole
   ): Promise<FinancialTransaction> {
-    if (!actorRole || !['treasurer', 'admin', 'super_admin'].includes(actorRole)) {
+    if (!auth.currentUser || !actorRole || !['treasurer', 'admin', 'super_admin'].includes(actorRole)) {
       throw new Error('অননুমোদিত অ্যাক্সেস: কেবলমাত্র কোষাধ্যক্ষ ও অ্যাডমিন আর্থিক লেনদেন লিপিবদ্ধ করতে পারেন।');
     }
 
@@ -1007,7 +1378,7 @@ class DataService {
   }
 
   exportMembersToCSV(members: UserProfile[], actorRole?: UserRole): string {
-    if (!actorRole || !['admin', 'super_admin', 'secretary'].includes(actorRole)) {
+    if (!auth.currentUser || !actorRole || !STAFF_ROLES.includes(actorRole)) {
       throw new Error('অননুমোদিত: কেবলমাত্র অনুমোদিত কর্মকর্তা সদস্য তালিকা ডাউনলোড করতে পারেন।');
     }
     const headers = 'ID,সদস্য আইডি,নাম,ইংরেজি নাম,মোবাইল,ইমেইল,রোল,স্ট্যাটাস,রক্তের গ্রুপ,ঠিকানা\n';
@@ -1033,16 +1404,24 @@ class DataService {
   }
 
   // ==========================================
-  // EMERGENCY BLOOD HUB (কাঞ্চনা রক্তদান ডিরেক্টরি)
+  // EMERGENCY BLOOD HUB (CONSENT & ACCESS CONTROL)
   // ==========================================
   getBloodDonors(): BloodDonor[] {
-    return loadFromStorage(STORAGE_KEYS.BLOOD_DONORS, initialBloodDonors);
-  }
-
-  async fetchBloodDonors(currentUid?: string, actorRole?: UserRole): Promise<BloodDonor[]> {
     if (!auth.currentUser) {
       return [];
     }
+    return loadFromStorage(STORAGE_KEYS.BLOOD_DONORS, initialBloodDonors);
+  }
+
+  async fetchBloodDonors(
+    currentUid?: string,
+    actorRole?: UserRole,
+    actorStatus?: MemberStatus
+  ): Promise<BloodDonor[]> {
+    if (!auth.currentUser) {
+      return [];
+    }
+
     const cached = this.getBloodDonors();
     try {
       const merged = new Map<string, BloodDonor>();
@@ -1051,6 +1430,7 @@ class DataService {
           ['admin', 'super_admin'].includes(actorRole) &&
           auth.currentUser.emailVerified
       );
+      const isActiveMemberActor = isVerifiedAdmin || actorStatus === 'Active';
 
       if (isVerifiedAdmin) {
         const allSnap = await getDocs(collection(db, 'blood_donors'));
@@ -1058,13 +1438,16 @@ class DataService {
           const d = docSnap.data() as BloodDonor;
           merged.set(d.id, d);
         });
-      } else {
-        const availableSnap = await getDocs(
-          query(collection(db, 'blood_donors'), where('isAvailable', '==', true))
+      } else if (isActiveMemberActor) {
+        // Active members only see donors who gave explicit phoneConsent and are available
+        const listedSnap = await getDocs(
+          query(collection(db, 'blood_donors'), where('directoryListed', '==', true))
         );
-        availableSnap.forEach(docSnap => {
+        listedSnap.forEach(docSnap => {
           const d = docSnap.data() as BloodDonor;
-          merged.set(d.id, d);
+          if (d.phoneConsent && d.isAvailable) {
+            merged.set(d.id, d);
+          }
         });
 
         if (currentUid) {
@@ -1076,6 +1459,15 @@ class DataService {
             merged.set(d.id, d);
           });
         }
+      } else if (currentUid) {
+        // Pending / unapproved accounts can only see their own donor entry, never other members' phones
+        const ownSnap = await getDocs(
+          query(collection(db, 'blood_donors'), where('ownerUid', '==', currentUid))
+        );
+        ownSnap.forEach(docSnap => {
+          const d = docSnap.data() as BloodDonor;
+          merged.set(d.id, d);
+        });
       }
 
       const donors = Array.from(merged.values());
@@ -1092,6 +1484,13 @@ class DataService {
       throw new Error('রক্তদাতা হিসেবে নিবন্ধন করতে অনুগ্রহ করে লগইন করুন।');
     }
 
+    if (donor.phoneConsent !== true) {
+      throw new Error('রক্তদাতা ডিরেক্টরিতে মোবাইল নম্বর যুক্ত করতে আগে আপনার সম্মতি (Consent) প্রদান করুন।');
+    }
+
+    const isAvailable = Boolean(donor.isAvailable);
+    const phoneConsent = Boolean(donor.phoneConsent);
+
     const newDonor: BloodDonor = {
       id: `bd_${Date.now()}`,
       ownerUid: auth.currentUser.uid,
@@ -1099,10 +1498,12 @@ class DataService {
       nameEn: clampStr(donor.nameEn, 100),
       bloodGroup: donor.bloodGroup,
       phone: clampStr(donor.phone, 25) || '',
+      phoneConsent,
+      directoryListed: isAvailable && phoneConsent,
       location: clampStr(donor.location, 150) || '',
       locationEn: clampStr(donor.locationEn, 150),
       lastDonated: clampStr(donor.lastDonated, 50),
-      isAvailable: Boolean(donor.isAvailable),
+      isAvailable,
       memberId: clampStr(donor.memberId, 30),
     };
 
@@ -1137,9 +1538,55 @@ class DataService {
       throw new Error('অননুমোদিত: আপনি কেবল নিজের রক্তদাতা স্ট্যাটাস পরিবর্তন করতে পারেন।');
     }
 
+    const nextAvailable = !target.isAvailable;
+    const phoneConsent = Boolean(target.phoneConsent);
     const updatedDonor: BloodDonor = {
       ...target,
-      isAvailable: !target.isAvailable,
+      isAvailable: nextAvailable,
+      phoneConsent,
+      directoryListed: nextAvailable && phoneConsent,
+      ownerUid: target.ownerUid || auth.currentUser.uid,
+    };
+
+    const path = `blood_donors/${id}`;
+    try {
+      await setDoc(doc(db, 'blood_donors', id), cleanForFirestore(updatedDonor as unknown as Record<string, unknown>));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+
+    donors[index] = updatedDonor;
+    saveToStorage(STORAGE_KEYS.BLOOD_DONORS, donors);
+
+    return updatedDonor;
+  }
+
+  async updateDonorConsent(
+    id: string,
+    phoneConsent: boolean,
+    actorRole?: UserRole,
+    actorId?: string
+  ): Promise<BloodDonor> {
+    if (!auth.currentUser) {
+      throw new Error('অননুমোদিত: অনুগ্রহ করে লগইন করুন।');
+    }
+
+    const donors = this.getBloodDonors();
+    const index = donors.findIndex(d => d.id === id);
+    if (index === -1) {
+      throw new Error('রক্তদাতা পাওয়া যায়নি।');
+    }
+
+    const target = donors[index];
+    const isAdminActor = Boolean(actorRole && ['admin', 'super_admin'].includes(actorRole));
+    if (!isAdminActor && target.ownerUid !== actorId) {
+      throw new Error('অননুমোদিত: আপনি কেবল নিজের সম্মতি সেটিংস পরিবর্তন করতে পারেন।');
+    }
+
+    const updatedDonor: BloodDonor = {
+      ...target,
+      phoneConsent,
+      directoryListed: Boolean(target.isAvailable) && phoneConsent,
       ownerUid: target.ownerUid || auth.currentUser.uid,
     };
 
@@ -1171,11 +1618,14 @@ class DataService {
   // NOTIFICATIONS
   // ==========================================
   getNotifications(): NotificationItem[] {
+    if (!auth.currentUser) {
+      return [];
+    }
     return loadFromStorage(STORAGE_KEYS.NOTIFICATIONS, initialNotifications);
   }
 
   addNotification(item: Omit<NotificationItem, 'id' | 'timestamp' | 'timestampEn' | 'isRead'>): void {
-    const notifs = this.getNotifications();
+    const notifs = loadFromStorage<NotificationItem[]>(STORAGE_KEYS.NOTIFICATIONS, initialNotifications);
     const newNotif: NotificationItem = {
       ...item,
       id: `notif_${Date.now()}`,
@@ -1188,12 +1638,26 @@ class DataService {
   }
 
   markNotificationsAsRead(): void {
+    if (!auth.currentUser) return;
     const notifs = this.getNotifications().map(n => ({ ...n, isRead: true }));
     saveToStorage(STORAGE_KEYS.NOTIFICATIONS, notifs);
   }
 
   clearAllLocalCache(): void {
     Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
+    // Remove any remaining cached krc_* keys except non-sensitive onboarding completion flag
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith('krc_') && key !== 'krc_onboarded') {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach(k => localStorage.removeItem(k));
+    } catch {
+      // Ignore storage iteration fallback
+    }
   }
 }
 

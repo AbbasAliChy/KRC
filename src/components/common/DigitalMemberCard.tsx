@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { UserProfile } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
 import { ClubLogo } from './ClubLogo';
-import { ShieldCheck, Download, Share2, Check, QrCode, RefreshCw } from 'lucide-react';
+import { MemberAvatar } from './MemberAvatar';
+import { ShieldCheck, Download, Share2, Check, RefreshCw, Clock } from 'lucide-react';
 
 interface DigitalMemberCardProps {
   member: UserProfile;
@@ -58,9 +59,23 @@ export const DigitalMemberCard: React.FC<DigitalMemberCardProps> = ({ member }) 
               </div>
 
               <div className="flex flex-col items-end">
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 shadow-xs">
-                  <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                  {member.status === 'Active' ? (isBn ? 'ভেরিফাইড সদস্য' : 'Verified Member') : member.status}
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black border shadow-xs ${
+                    member.status === 'Active'
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                      : 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+                  }`}
+                >
+                  {member.status === 'Active' ? (
+                    <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                  ) : (
+                    <Clock className="w-3 h-3 text-amber-300" />
+                  )}
+                  {member.status === 'Active'
+                    ? (isBn ? 'ভেরিফাইড সদস্য' : 'Verified Member')
+                    : member.status === 'Pending'
+                    ? (isBn ? 'অনুমোদন অপেক্ষমাণ' : 'Pending Approval')
+                    : member.status}
                 </span>
               </div>
             </div>
@@ -70,10 +85,10 @@ export const DigitalMemberCard: React.FC<DigitalMemberCardProps> = ({ member }) 
               {/* Member Photo */}
               <div className="relative shrink-0">
                 <div className="w-20 h-20 sm:w-22 sm:h-22 rounded-2xl overflow-hidden border-2 border-amber-400/90 shadow-lg bg-slate-900">
-                  <img
+                  <MemberAvatar
                     src={member.avatarUrl}
-                    alt={member.fullName}
-                    className="w-full h-full object-cover"
+                    name={member.fullName}
+                    className="w-full h-full object-cover text-lg"
                   />
                 </div>
                 <span className="absolute -bottom-1.5 -right-1 bg-amber-400 text-slate-950 font-black text-[9px] px-1.5 py-0.2 rounded-md shadow-xs">

@@ -14,6 +14,7 @@ import {
   ClubActivity,
   ClubDocument,
   NotificationItem,
+  UserRole,
 } from './types';
 
 // Layout & Common Components
@@ -142,30 +143,51 @@ function MainAppContent() {
   // Reload all reactive data from Firestore + local cache
   const refreshData = useCallback(async () => {
     const uid = firebaseUser?.uid;
+    const actorStatus = currentUser?.status;
 
-    // Immediate local cache hydration for responsive rendering
+    if (!uid) {
+      // Security: Ensure no cached private/member/donor/finance/meeting state remains when signed out
+      setMembers([]);
+      setTransactions([]);
+      setFinanceSummary(EMPTY_FINANCE_SUMMARY);
+      setMeetings([]);
+      setNotifications([]);
+      setNotices(dataService.getNotices());
+      setEvents(dataService.getEvents());
+      setAlbums(dataService.getAlbums(undefined, undefined));
+      setSports(dataService.getSports());
+      setActivities(dataService.getActivities());
+      setDocuments(dataService.getDocuments());
+
+      const [cloudNotices, cloudEvents, cloudAlbums] = await Promise.all([
+        dataService.fetchNotices(),
+        dataService.fetchEvents(undefined),
+        dataService.fetchAlbums(undefined, undefined),
+      ]);
+      setNotices(cloudNotices);
+      setEvents(cloudEvents);
+      setAlbums(cloudAlbums);
+      return;
+    }
+
+    // Immediate local cache hydration for responsive rendering (authenticated)
     setNotices(dataService.getNotices());
     setEvents(dataService.getEvents());
-    setAlbums(dataService.getAlbums());
+    setAlbums(dataService.getAlbums(currentRole, actorStatus));
     setSports(dataService.getSports());
-    setMeetings(dataService.getMeetings());
+    setMeetings(dataService.getMeetings(currentRole, actorStatus));
     setActivities(dataService.getActivities());
     setDocuments(dataService.getDocuments());
     setNotifications(dataService.getNotifications());
-
-    if (uid) {
-      setMembers(dataService.getMembersSync());
-    } else {
-      setMembers([]);
-    }
+    setMembers(dataService.getMembersSync());
 
     // Parallel cloud synchronization
     const [cloudNotices, cloudEvents, cloudAlbums, cloudMeetings, cloudMembers] = await Promise.all([
       dataService.fetchNotices(),
       dataService.fetchEvents(uid),
-      dataService.fetchAlbums(),
-      dataService.fetchMeetings(),
-      uid ? dataService.getMembers(currentRole, uid) : Promise.resolve([]),
+      dataService.fetchAlbums(currentRole, actorStatus),
+      dataService.fetchMeetings(currentRole, actorStatus),
+      dataService.getMembers(currentRole, uid, actorStatus),
     ]);
 
     setNotices(cloudNotices);
@@ -175,7 +197,7 @@ function MainAppContent() {
     setMembers(cloudMembers);
 
     // Only load finance data for authorized roles
-    if (uid && ['treasurer', 'admin', 'super_admin'].includes(currentRole)) {
+    if (['treasurer', 'admin', 'super_admin'].includes(currentRole)) {
       try {
         const remoteTxs = await dataService.fetchTransactions(currentRole);
         setTransactions(remoteTxs);
@@ -189,7 +211,7 @@ function MainAppContent() {
     }
 
     setNotifications(dataService.getNotifications());
-  }, [currentRole, firebaseUser?.uid]);
+  }, [currentRole, currentUser?.status, firebaseUser?.uid]);
 
   useEffect(() => {
     refreshData();
@@ -219,6 +241,16 @@ function MainAppContent() {
       showToast('info', isBn ? 'আবেদনটি বাতিল করা হয়েছে।' : 'Application rejected.');
     } catch (err: unknown) {
       showToast('error', getFriendlyErrorMessage(err, isBn ? 'প্রত্যাখ্যান ব্যর্থ হয়েছে।' : 'Rejection failed.', isBn));
+    }
+  };
+
+  const handleAssignRole = async (id: string, newRole: UserRole) => {
+    try {
+      await dataService.assignMemberRole(id, newRole, currentRole, currentUser?.id);
+      await refreshData();
+      showToast('success', isBn ? 'সদস্যের ভূমিকা ও অনুমতি হালনাগাদ হয়েছে।' : 'Member role updated.');
+    } catch (err: unknown) {
+      showToast('error', getFriendlyErrorMessage(err, isBn ? 'রোল পরিবর্তন ব্যর্থ হয়েছে।' : 'Role assignment failed.', isBn));
     }
   };
 
@@ -268,7 +300,13 @@ function MainAppContent() {
       return;
     }
     try {
-      await dataService.toggleEventRSVP(eventId, firebaseUser.uid, currentUser.fullName);
+      await dataService.toggleEventRSVP(
+        eventId,
+        firebaseUser.uid,
+        currentUser.fullName,
+        currentUser.status,
+        currentRole
+      );
       await refreshData();
       showToast('success', isBn ? 'ইভেন্ট অংশগ্রহণ আপডেট হয়েছে।' : 'Event RSVP updated.');
     } catch (err: unknown) {
@@ -303,10 +341,19 @@ function MainAppContent() {
     titleEn: string,
     category: Album['category'],
     year: string,
-    coverImage: string
+    coverImage: string,
+    visibility: NonNullable<Album['visibility']> = 'members'
   ) => {
     try {
-      const newAlb = await dataService.createAlbum(title, titleEn, category, year, coverImage, currentRole);
+      const newAlb = await dataService.createAlbum(
+        title,
+        titleEn,
+        category,
+        year,
+        coverImage,
+        currentRole,
+        visibility
+      );
       await refreshData();
       navigateTo('albumDetail', newAlb.id);
       showToast('success', isBn ? 'নতুন অ্যালবাম তৈরি হয়েছে।' : 'Album created.');
@@ -353,7 +400,7 @@ function MainAppContent() {
     : events[0];
 
   const selectedAlbum = selectedParam
-    ? albums.find(a => a.id === selectedParam) || dataService.getAlbumById(selectedParam) || albums[0]
+    ? albums.find(a => a.id === selectedParam) || dataService.getAlbumById(selectedParam, currentRole, currentUser?.status) || albums[0]
     : albums[0];
 
   const committeeTerms = dataService.getCommitteeTerms();
@@ -427,6 +474,7 @@ function MainAppContent() {
             members={members}
             onSelectMember={(id) => navigateTo('memberProfile', id)}
             onNavigateRegister={() => navigateTo('register')}
+            onNavigateLogin={() => navigateTo('login')}
           />
         );
 
@@ -442,6 +490,7 @@ function MainAppContent() {
             members={members}
             onSelectMember={(id) => navigateTo('memberProfile', id)}
             onNavigateRegister={() => navigateTo('register')}
+            onNavigateLogin={() => navigateTo('login')}
           />
         );
 
@@ -536,6 +585,7 @@ function MainAppContent() {
           <MeetingsPage
             meetings={meetings}
             onCreateMeeting={handleCreateMeeting}
+            onNavigateLogin={() => navigateTo('login')}
           />
         );
 
@@ -563,6 +613,11 @@ function MainAppContent() {
             onLogout={async () => {
               await logout();
               dataService.clearAllLocalCache();
+              setMembers([]);
+              setTransactions([]);
+              setFinanceSummary(EMPTY_FINANCE_SUMMARY);
+              setMeetings([]);
+              setNotifications([]);
               navigateTo('home');
             }}
             onNavigateLogin={() => navigateTo('login')}
@@ -578,6 +633,7 @@ function MainAppContent() {
             financeSummary={financeSummary}
             onApproveMember={handleApproveMember}
             onRejectMember={handleRejectMember}
+            onAssignRole={handleAssignRole}
             onNavigate={navigateTo}
             onOpenCreateNotice={() => setIsCreateNoticeOpen(true)}
             onOpenCreateEvent={() => setIsCreateEventOpen(true)}
