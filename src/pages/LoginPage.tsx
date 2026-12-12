@@ -49,12 +49,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegis
     setErrorMessage('');
 
     if (!identifier.trim()) {
-      setErrorMessage(isBn ? 'অনুগ্রহ করে সদস্য আইডি বা ইমেইল লিখুন।' : 'Please enter Member ID or email.');
+      setErrorMessage(isBn ? 'অনুগ্রহ করে ইমেইল ঠিকানা লিখুন।' : 'Please enter your email address.');
       return;
     }
 
     if (!password) {
-      setErrorMessage(isBn ? 'অনুগ্রহ করে পাসওয়ার্ড লিখুন।' : 'Please enter your password.');
+      setErrorMessage(isBn ? 'অনুগ্রহ করে পাসওয়ার্ড লিখুন।' : 'Please enter your password.');
       return;
     }
 
@@ -64,7 +64,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegis
       if (res.success) {
         onSuccess();
       } else {
-        setErrorMessage(res.error || (isBn ? 'লগইন ব্যর্থ হয়েছে। আইডি বা পাসওয়ার্ড সঠিক নয়।' : 'Login failed. Invalid ID or password.'));
+        setErrorMessage(res.error || (isBn ? 'লগইন ব্যর্থ হয়েছে। ইমেইল বা পাসওয়ার্ড সঠিক নয়।' : 'Login failed. Invalid email or password.'));
       }
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : 'Login failed');
@@ -86,14 +86,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegis
       if (res.success) {
         setSuccessInfo(
           isBn
-            ? 'পাসওয়ার্ড রিসেট লিংক আপনার ইমেইলে পাঠানো হয়েছে! ইনবক্স চেক করুন।'
+            ? 'পাসওয়ার্ড রিসেট লিংক আপনার ইমেইলে পাঠানো হয়েছে! ইনবক্স চেক করুন।'
             : 'Password reset link sent to your email! Check your inbox.'
         );
         setShowForgotModal(false);
         setForgotInput('');
         setTimeout(() => setSuccessInfo(''), 6000);
       } else {
-        setResetError(res.error || (isBn ? 'রিসেট লিংক পাঠাতে ব্যর্থ হয়েছে।' : 'Failed to send reset link.'));
+        setResetError(res.error || (isBn ? 'রিসেট লিংক পাঠাতে ব্যর্থ হয়েছে।' : 'Failed to send reset link.'));
       }
     } catch (err: unknown) {
       setResetError(err instanceof Error ? err.message : 'Reset failed');
@@ -177,7 +177,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegis
               <path fill="#FBBC05" d="M5.28 14.29c-.25-.72-.38-1.49-.38-2.29s.13-1.57.38-2.29V6.58H1.25C.45 8.18 0 10.03 0 12s.45 3.82 1.25 5.42l4.03-3.13z" />
               <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.27 2.57 1.25 6.58l4.03 3.13c.95-2.83 3.6-4.96 6.72-4.96z" />
             </svg>
-            <span>{isBn ? 'Google দিয়ে সাইন ইন করুন (Firebase)' : 'Sign in with Google (Firebase)'}</span>
+            <span>{isBn ? 'Google দিয়ে সাইন ইন করুন (Firebase)' : 'Sign in with Google (Firebase)'}</span>
           </button>
         </div>
 
@@ -186,25 +186,26 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegis
           <div className="relative flex items-center my-1">
             <div className="grow border-t border-slate-200"></div>
             <span className="shrink-0 mx-3 text-slate-400 text-[10px] font-semibold uppercase">
-              {isBn ? 'অথবা সদস্য আইডি দিয়ে লগইন' : 'Or Login with Member ID'}
+              {isBn ? 'অথবা ইমেইল দিয়ে লগইন' : 'Or Login with Email'}
             </span>
             <div className="grow border-t border-slate-200"></div>
           </div>
 
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              {isBn ? 'সদস্য আইডি বা ইমেইল' : 'Member ID or Email'}
+              {isBn ? 'ইমেইল ঠিকানা' : 'Email'}
             </label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                 <User className="w-4 h-4" />
               </div>
               <input
-                type="text"
+                type="email"
+                autoComplete="email"
                 required
                 value={identifier}
                 onChange={e => setIdentifier(e.target.value)}
-                placeholder={isBn ? 'যেমন: KRC-26-1024 বা ইমেইল' : 'e.g. KRC-26-1024 or email'}
+                placeholder={isBn ? 'আপনার নিবন্ধিত ইমেইল (যেমন: user@gmail.com)' : 'Your registered email'}
                 className="w-full pl-9 pr-3 py-2.5 text-xs sm:text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-600 focus:outline-hidden bg-slate-50/50"
               />
             </div>
@@ -212,7 +213,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegis
 
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              {isBn ? 'পাসওয়ার্ড' : 'Password'}
+              {isBn ? 'পাসওয়ার্ড' : 'Password'}
             </label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
@@ -252,7 +253,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegis
               onClick={() => setShowForgotModal(true)}
               className="text-blue-700 hover:text-blue-900 font-semibold cursor-pointer"
             >
-              {isBn ? 'পাসওয়ার্ড ভুলেছেন?' : 'Forgot password?'}
+              {isBn ? 'পাসওয়ার্ড ভুলেছেন?' : 'Forgot password?'}
             </button>
           </div>
 
@@ -286,7 +287,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegis
                 className="text-xs font-semibold text-slate-500 hover:text-blue-700 inline-flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Home className="w-3.5 h-3.5 text-slate-400" />
-                <span>{isBn ? 'লগইন ছাড়া অতিথি হিসেবে প্রবেশ করুন' : 'Browse as Guest without signing in'}</span>
+                <span>{isBn ? 'লগইন ছাড়া অতিথি হিসেবে প্রবেশ করুন' : 'Browse as Guest without signing in'}</span>
                 <span>→</span>
               </button>
             </div>
@@ -299,11 +300,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateRegis
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
           <div className="w-full max-w-sm bg-white rounded-2xl p-5 shadow-2xl space-y-4">
             <h3 className="font-bold text-slate-900 text-base">
-              {isBn ? 'পাসওয়ার্ড পুনরুদ্ধার' : 'Reset Password'}
+              {isBn ? 'পাসওয়ার্ড পুনরুদ্ধার' : 'Reset Password'}
             </h3>
             <p className="text-xs text-slate-600">
               {isBn
-                ? 'আপনার রেজিস্টার্ড ইমেইল ঠিকানা দিন। ফায়ারবেস সিকিউরিটি থেকে পাসওয়ার্ড রিসেট করার অফিশিয়াল লিংক পাঠানো হবে।'
+                ? 'আপনার রেজিস্টার্ড ইমেইল ঠিকানা দিন। ফায়ারবেস সিকিউরিটি থেকে পাসওয়ার্ড রিসেট করার অফিশিয়াল লিংক পাঠানো হবে।'
                 : 'Enter your registered email address. A password reset link will be sent via Firebase Auth.'}
             </p>
 
