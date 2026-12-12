@@ -336,11 +336,17 @@ service cloud.firestore {
     }
 
     // =====================================================
-    // CROSS-DEVICE MEMBER ID LOOKUP & UNIQUENESS INDEX
+    // MEMBER ID UNIQUENESS INDEX (NOT PUBLIC: HOLDS EMAILS)
     // =====================================================
     match /member_id_index/{memberIdKey} {
-      // Single-doc lookup allows Member ID login on fresh devices; collection listing is strictly forbidden.
-      allow get: if isValidId(memberIdKey);
+      // Documents hold the member's email, so only the owner or an admin can read an existing one.
+      // Reading a key that does not exist is still allowed so the app can check that an ID is free.
+      // Collection listing is strictly forbidden.
+      allow get: if isValidId(memberIdKey) && (
+        resource == null || (
+          isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin())
+        )
+      );
       allow list: if false;
       allow create: if isSignedIn() && isValidId(memberIdKey) && isValidMemberIdIndex(incoming()) && (
         isAdmin() || incoming().uid == request.auth.uid
