@@ -93,7 +93,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             const newProfile = await dataService.registerMember({
               id: fbUser.uid,
               fullName: isMasterAdmin
-                ? (fbUser.displayName || 'ইঞ্জিনিয়ার আব্বাস আলী')
+                ? (fbUser.displayName || 'ইঞ্জিনিয়ার আব্বাস আলী')
                 : (fbUser.displayName || 'নতুন আবেদনকারী'),
               fullNameEn: isMasterAdmin
                 ? (fbUser.displayName || 'Engr. Abbas Ali')
@@ -140,7 +140,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     try {
       const fbUser = await signInWithGoogle();
       if (!fbUser) {
-        return { success: false, error: 'গুগল সাইন-ইন বাতিল করা হয়েছে।' };
+        return { success: false, error: 'গুগল সাইন-ইন বাতিল করা হয়েছে।' };
       }
 
       const isMaster =
@@ -152,49 +152,45 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
       return { success: true, isPending: willBePending };
     } catch (err: unknown) {
-      return { success: false, error: getFriendlyErrorMessage(err, 'গুগল সাইন-ইন ব্যর্থ হয়েছে।') };
+      return { success: false, error: getFriendlyErrorMessage(err, 'গুগল সাইন-ইন ব্যর্থ হয়েছে।') };
     }
   };
 
+  // Email + password only. Member ID login was removed because resolving an ID to an
+  // email required publicly readable member_id_index documents, which leaked emails.
   const login = async (identifier: string, password?: string): Promise<{ success: boolean; error?: string }> => {
-    const cleanId = identifier.trim();
+    const email = identifier.trim();
 
-    if (!cleanId) {
+    if (!email) {
       return {
         success: false,
-        error: 'অনুগ্রহ করে ইমেইল ঠিকানা বা সদস্য আইডি লিখুন।',
+        error: 'অনুগ্রহ করে ইমেইল ঠিকানা লিখুন।',
+      };
+    }
+
+    if (!email.includes('@')) {
+      return {
+        success: false,
+        error: 'সদস্য আইডি দিয়ে লগইন আর চালু নেই। আপনার নিবন্ধিত ইমেইল ঠিকানা দিয়ে সাইন ইন করুন।',
       };
     }
 
     if (!password) {
       return {
         success: false,
-        error: 'অনুগ্রহ করে পাসওয়ার্ড লিখুন।',
+        error: 'অনুগ্রহ করে পাসওয়ার্ড লিখুন।',
       };
     }
 
-    let targetEmail = cleanId;
-    if (!cleanId.includes('@')) {
-      const resolvedEmail = await dataService.resolveEmailByMemberId(cleanId);
-      if (resolvedEmail) {
-        targetEmail = resolvedEmail;
-      } else {
-        return {
-          success: false,
-          error: 'এই সদস্য আইডি খুঁজে পাওয়া যায়নি। প্রথমবার লগইন হলে আপনার নিবন্ধিত ইমেইল ঠিকানা দিয়ে সাইন ইন করুন।',
-        };
-      }
-    }
-
     try {
-      await signInWithEmail(targetEmail, password);
+      await signInWithEmail(email, password);
       return { success: true };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes('user-not-found')) {
-        return { success: false, error: 'এই অ্যাকাউন্টটি খুঁজে পাওয়া যায়নি। অনুগ্রহ করে প্রথমে রেজিস্টার করুন।' };
+        return { success: false, error: 'এই অ্যাকাউন্টটি খুঁজে পাওয়া যায়নি। অনুগ্রহ করে প্রথমে রেজিস্টার করুন।' };
       }
-      return { success: false, error: getFriendlyErrorMessage(err, 'লগইন ব্যর্থ হয়েছে।') };
+      return { success: false, error: getFriendlyErrorMessage(err, 'লগইন ব্যর্থ হয়েছে।') };
     }
   };
 
@@ -210,12 +206,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes('user-not-found')) {
-        return { success: false, error: 'এই ইমেইল দিয়ে কোনো অ্যাকাউন্ট খোলা নেই।' };
+        return { success: false, error: 'এই ইমেইল দিয়ে কোনো অ্যাকাউন্ট খোলা নেই।' };
       }
       if (msg.includes('invalid-email')) {
-        return { success: false, error: 'ইমেইল ঠিকানার ফরম্যাট সঠিক নয়।' };
+        return { success: false, error: 'ইমেইল ঠিকানার ফরম্যাট সঠিক নয়।' };
       }
-      return { success: false, error: getFriendlyErrorMessage(err, 'পাসওয়ার্ড রিসেট লিংক পাঠাতে ব্যর্থ।') };
+      return { success: false, error: getFriendlyErrorMessage(err, 'পাসওয়ার্ড রিসেট লিংক পাঠাতে ব্যর্থ।') };
     }
   };
 
@@ -224,16 +220,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     newPassword: string
   ): Promise<{ success: boolean; error?: string }> => {
     if (!currentPassword || !newPassword) {
-      return { success: false, error: 'বর্তমান ও নতুন পাসওয়ার্ড দিন।' };
+      return { success: false, error: 'বর্তমান ও নতুন পাসওয়ার্ড দিন।' };
     }
     if (newPassword.length < 6) {
-      return { success: false, error: 'নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' };
+      return { success: false, error: 'নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' };
     }
     try {
       await changePasswordWithReauth(currentPassword, newPassword);
       return { success: true };
     } catch (err: unknown) {
-      return { success: false, error: getFriendlyErrorMessage(err, 'পাসওয়ার্ড পরিবর্তন ব্যর্থ হয়েছে।') };
+      return { success: false, error: getFriendlyErrorMessage(err, 'পাসওয়ার্ড পরিবর্তন ব্যর্থ হয়েছে।') };
     }
   };
 
@@ -250,7 +246,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     password?: string;
   }): Promise<UserProfile> => {
     if (!data.email || !data.password) {
-      throw new Error('রেজিস্ট্রেশনের জন্য বৈধ ইমেইল ও পাসওয়ার্ড আবশ্যক।');
+      throw new Error('রেজিস্ট্রেশনের জন্য বৈধ ইমেইল ও পাসওয়ার্ড আবশ্যক।');
     }
 
     if (data.proposedMemberId && data.proposedMemberId.trim()) {
