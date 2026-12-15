@@ -348,8 +348,14 @@ service cloud.firestore {
         )
       );
       allow list: if false;
+      // A normal user can only claim the key that matches their own member profile's ID,
+      // so nobody can reserve IDs they do not own.
       allow create: if isSignedIn() && isValidId(memberIdKey) && isValidMemberIdIndex(incoming()) && (
-        isAdmin() || incoming().uid == request.auth.uid
+        isAdmin() || (
+          incoming().uid == request.auth.uid &&
+          existsAfter(/databases/$(database)/documents/members/$(request.auth.uid)) &&
+          getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.memberId.upper() == memberIdKey
+        )
       );
       allow update: if isSignedIn() && isValidId(memberIdKey) && isValidMemberIdIndex(incoming()) && (
         isSuperAdmin() ||
