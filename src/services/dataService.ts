@@ -106,6 +106,14 @@ export function normalizeMemberId(rawId: string): string {
     .replace(/[^A-Z0-9_-]/g, '');
 }
 
+function isPermissionDenied(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    (err as { code?: string }).code === 'permission-denied'
+  );
+}
+
 function generateCandidateMemberId(): string {
   const yearShort = String(new Date().getFullYear()).slice(-2);
   let randomNum = 0;
@@ -208,32 +216,8 @@ class DataService {
   }
 
   // ==========================================
-  // CROSS-DEVICE MEMBER ID LOOKUP & UNIQUENESS
+  // MEMBER ID UNIQUENESS INDEX
   // ==========================================
-  async resolveEmailByMemberId(rawMemberId: string): Promise<string | null> {
-    const normalized = normalizeMemberId(rawMemberId);
-    if (!normalized) return null;
-
-    // 1. Check cloud member_id_index (works cleanly on fresh devices/browsers)
-    try {
-      const idxSnap = await getDoc(doc(db, 'member_id_index', normalized));
-      if (idxSnap.exists()) {
-        const data = idxSnap.data() as { email?: string };
-        if (data.email) return data.email.trim();
-      }
-    } catch (e) {
-      console.warn('Cloud member_id_index lookup failed:', e);
-    }
-
-    // 2. Fallback to authenticated local cache if same session already cached it
-    if (auth.currentUser) {
-      const localMatch = this.getMemberById(rawMemberId);
-      if (localMatch?.email) return localMatch.email;
-    }
-
-    return null;
-  }
-
   async ensureMemberIdIndex(member: UserProfile): Promise<void> {
     if (!auth.currentUser || auth.currentUser.uid !== member.id) return;
     if (!member.memberId || !member.email) return;
@@ -261,17 +245,31 @@ class DataService {
       const cleanProposed = proposedId.trim().slice(0, 30);
       const normalized = normalizeMemberId(cleanProposed);
       if (!normalized) {
-        throw new Error('সদস্য আইডি ফরম্যাট সঠিক নয়। শুধুমাত্র ইংরেজি অক্ষর, সংখ্যা ও হাইফেন ব্যবহার করুন।');
+        throw new Error('সদস্য আইডি ফরম্যাট সঠিক নয়। শুধুমাত্র ইংরেজি অক্ষর, সংখ্যা ও হাইফেন ব্যবহার করুন।');
       }
 
-      const snap = await getDoc(doc(db, 'member_id_index', normalized));
-      if (snap.exists()) {
-        const data = snap.data() as { uid?: string };
-        if (data.uid && data.uid !== uid) {
-          throw new Error('এই সদস্য আইডিটি ইতিমধ্যে অন্য সদস্য ব্যবহার করছেন। অনুগ্রহ করে ভিন্ন আইডি দিন।');
+      const takenMessage =
+        'এই সদস্য আইডিটি ইতিমধ্যে অন্য সদস্য ব্যবহার করছেন। অনুগ্রহ করে ভিন্ন আইডি দিন।';
+
+      try {
+        const snap = await getDoc(doc(db, 'member_id_index', normalized));
+        if (snap.exists()) {
+          const data = snap.data() as { uid?: string };
+          if (data.uid && data.uid !== uid) {
+            throw new Error(takenMessage);
+          }
         }
+      } catch (err) {
+        // Security rules only let the owner (or an admin) read an existing index entry,
+        // so a permission error here means the ID already belongs to someone else.
+        if (isPermissionDenied(err)) {
+          throw new Error(takenMessage);
+        }
+        throw err;
       }
-      return cleanProposed;
+
+      // Stored in its normalized form so the index key and the member's memberId always match.
+      return normalized;
     }
 
     for (let attempt = 0; attempt < 8; attempt++) {
@@ -283,6 +281,10 @@ class DataService {
           return candidate;
         }
       } catch (err) {
+        if (isPermissionDenied(err)) {
+          // Already taken by someone else: try another random ID.
+          continue;
+        }
         // Fallback check if offline/transient lookup error; still prefer random non-colliding ID
         console.warn('Member ID uniqueness probe warning:', err);
         return candidate;
@@ -420,14 +422,14 @@ class DataService {
     }
 
     if (actorId && actorId === id) {
-      throw new Error('নিরাপত্তা নিয়ম লঙ্ঘন: একজন সদস্য বা আবেদনকারী নিজের সদস্যপদ অনুমোদন করতে পারেন না।');
+      throw new Error('নিরাপত্তা নিয়ম লঙ্ঘন: একজন সদস্য বা আবেদনকারী নিজের সদস্যপদ অনুমোদন করতে পারেন না।');
     }
 
     const members = this.getMembersSync();
     const index = members.findIndex(m => m.id === id);
     const target = index !== -1 ? members[index] : await this.fetchMemberFromCloud(id);
     if (!target) {
-      throw new Error('সদস্য পাওয়া যায়নি।');
+      throw new Error('সদস্য পাওয়া যায়নি।');
     }
 
     if (target.role === 'super_admin') {
@@ -435,7 +437,7 @@ class DataService {
     }
 
     if (target.role === 'admin' && actorRole !== 'super_admin') {
-      throw new Error('নিরাপত্তা নিয়ম লঙ্ঘন: একজন অ্যাডমিন অন্য অ্যাডমিনের ক্ষমতা বা স্ট্যাটাস পরিবর্তন করতে পারেন না।');
+      throw new Error('নিরাপত্তা নিয়ম লঙ্ঘন: একজন অ্যাডমিন অন্য অ্যাডমিনের ক্ষমতা বা স্ট্যাটাস পরিবর্তন করতে পারেন না।');
     }
 
     const updatedRole: UserRole =
@@ -486,7 +488,7 @@ class DataService {
     this.addNotification({
       title: `সদস্য স্ট্যাটাস আপডেট: ${updatedMember.fullName}`,
       titleEn: `Member status updated: ${updatedMember.fullNameEn}`,
-      message: `স্ট্যাটাস পরিবর্তন করে "${status}" করা হয়েছে।`,
+      message: `স্ট্যাটাস পরিবর্তন করে "${status}" করা হয়েছে।`,
       messageEn: `Status changed to "${status}".`,
       type: status === 'Active' ? 'success' : 'info',
     });
@@ -502,7 +504,7 @@ class DataService {
   ): Promise<UserProfile> {
     if (actorRole !== 'super_admin') {
       throw new Error(
-        'অননুমোদিত অ্যাক্সেস: কেবলমাত্র সুপার অ্যাডমিন প্রশাসনিক ভূমিকা বা নতুন অ্যাডমিন নিয়োগ ও পরিবর্তন করতে পারেন।'
+        'অননুমোদিত অ্যাক্সেস: কেবলমাত্র সুপার অ্যাডমিন প্রশাসনিক ভূমিকা বা নতুন অ্যাডমিন নিয়োগ ও পরিবর্তন করতে পারেন।'
       );
     }
 
@@ -511,14 +513,14 @@ class DataService {
     }
 
     if (actorId && actorId === id) {
-      throw new Error('নিরাপত্তা নিয়ম লঙ্ঘন: সুপার অ্যাডমিন নিজের ভূমিকা এখানে পরিবর্তন করতে পারবেন না।');
+      throw new Error('নিরাপত্তা নিয়ম লঙ্ঘন: সুপার অ্যাডমিন নিজের ভূমিকা এখানে পরিবর্তন করতে পারবেন না।');
     }
 
     const members = this.getMembersSync();
     const index = members.findIndex(m => m.id === id);
     const target = index !== -1 ? members[index] : await this.fetchMemberFromCloud(id);
     if (!target) {
-      throw new Error('সদস্য পাওয়া যায়নি।');
+      throw new Error('সদস্য পাওয়া যায়নি।');
     }
 
     if (target.role === 'super_admin') {
@@ -581,7 +583,7 @@ class DataService {
     this.addNotification({
       title: `পদবি/রোল হালনাগাদ: ${updatedMember.fullName}`,
       titleEn: `Role updated: ${updatedMember.fullNameEn}`,
-      message: `নতুন ভূমিকা "${roleTitles[newRole].bn}" নির্ধারণ করা হয়েছে।`,
+      message: `নতুন ভূমিকা "${roleTitles[newRole].bn}" নির্ধারণ করা হয়েছে।`,
       messageEn: `Role changed to "${roleTitles[newRole].en}".`,
       type: 'info',
     });
@@ -599,7 +601,7 @@ class DataService {
     const target = index !== -1 ? members[index] : await this.fetchMemberFromCloud(updated.id);
 
     if (!target) {
-      throw new Error('সদস্য প্রোফাইল পাওয়া যায়নি।');
+      throw new Error('সদস্য প্রোফাইল পাওয়া যায়নি।');
     }
 
     const isSuperAdminActor = actorRole === 'super_admin';
@@ -610,7 +612,7 @@ class DataService {
         throw new Error('অননুমোদিত: সাধারণ সদস্য নিজের ভূমিকা বা স্ট্যাটাস পরিবর্তন করতে পারেন না।');
       }
       if (!isSuperAdminActor && (updated.role === 'admin' || updated.role === 'super_admin')) {
-        throw new Error('অননুমোদিত: কেবলমাত্র সুপার অ্যাডমিন নতুন অ্যাডমিন নিয়োগ করতে পারেন।');
+        throw new Error('অননুমোদিত: কেবলমাত্র সুপার অ্যাডমিন নতুন অ্যাডমিন নিয়োগ করতে পারেন।');
       }
     }
 
@@ -676,7 +678,7 @@ class DataService {
     isVerifiedMasterAdmin?: boolean;
   }): Promise<UserProfile> {
     if (!auth.currentUser) {
-      throw new Error('নিবন্ধনের জন্য প্রথমে Firebase Authentication সক্রিয় থাকা প্রয়োজন।');
+      throw new Error('নিবন্ধনের জন্য প্রথমে Firebase Authentication সক্রিয় থাকা প্রয়োজন।');
     }
 
     const uid = data.id || auth.currentUser.uid;
@@ -733,7 +735,7 @@ class DataService {
 
     if (!isMaster) {
       this.addNotification({
-        title: 'নতুন সদস্য আবেদন জমা হয়েছে',
+        title: 'নতুন সদস্য আবেদন জমা হয়েছে',
         titleEn: 'New Member Registration Submitted',
         message: `${newMember.fullName} (${memberId}) সদস্যপদের জন্য আবেদন করেছেন।`,
         messageEn: `${newMember.fullNameEn} applied for membership.`,
@@ -818,7 +820,7 @@ class DataService {
     saveToStorage(STORAGE_KEYS.NOTICES, notices);
 
     this.addNotification({
-      title: 'নতুন নোটিশ প্রকাশিত হয়েছে',
+      title: 'নতুন নোটিশ প্রকাশিত হয়েছে',
       titleEn: 'New Notice Published',
       message: newNotice.title,
       messageEn: newNotice.titleEn,
@@ -929,7 +931,7 @@ class DataService {
     const events = this.getEvents();
     const index = events.findIndex(e => e.id === eventId);
     if (index === -1) {
-      throw new Error('ইভেন্ট পাওয়া যায়নি।');
+      throw new Error('ইভেন্ট পাওয়া যায়নি।');
     }
 
     const rsvpRef = doc(db, 'events', eventId, 'rsvps', userId);
@@ -1364,7 +1366,7 @@ class DataService {
           t.id,
           t.date,
           t.description,
-          t.type === 'income' ? 'আয়' : 'ব্যয়',
+          t.type === 'income' ? 'আয়' : 'ব্যয়',
           t.category,
           t.amount,
           t.receiptNo,
@@ -1529,7 +1531,7 @@ class DataService {
     const donors = this.getBloodDonors();
     const index = donors.findIndex(d => d.id === id);
     if (index === -1) {
-      throw new Error('রক্তদাতা পাওয়া যায়নি।');
+      throw new Error('রক্তদাতা পাওয়া যায়নি।');
     }
 
     const target = donors[index];
@@ -1574,7 +1576,7 @@ class DataService {
     const donors = this.getBloodDonors();
     const index = donors.findIndex(d => d.id === id);
     if (index === -1) {
-      throw new Error('রক্তদাতা পাওয়া যায়নি।');
+      throw new Error('রক্তদাতা পাওয়া যায়নি।');
     }
 
     const target = donors[index];
