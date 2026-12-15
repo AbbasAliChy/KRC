@@ -336,11 +336,17 @@ service cloud.firestore {
     }
 
     // =====================================================
-    // CROSS-DEVICE MEMBER ID LOOKUP & UNIQUENESS INDEX
+    // MEMBER ID UNIQUENESS INDEX (NOT PUBLIC: HOLDS EMAILS)
     // =====================================================
     match /member_id_index/{memberIdKey} {
-      // Single-doc lookup allows Member ID login on fresh devices; collection listing is strictly forbidden.
-      allow get: if isValidId(memberIdKey);
+      // Documents hold the member's email, so only the owner or an admin can read an existing one.
+      // Reading a key that does not exist is still allowed so the app can check that an ID is free.
+      // Collection listing is strictly forbidden.
+      allow get: if isValidId(memberIdKey) && (
+        resource == null || (
+          isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin())
+        )
+      );
       allow list: if false;
       allow create: if isSignedIn() && isValidId(memberIdKey) && isValidMemberIdIndex(incoming()) && (
         isAdmin() || incoming().uid == request.auth.uid
@@ -376,7 +382,13 @@ service cloud.firestore {
           request.auth.uid == memberId &&
           incoming().role == 'guest' &&
           incoming().status == 'Pending' &&
-          (!('email' in request.auth.token) || request.auth.token.email == null || incoming().email == request.auth.token.email)
+          (!('email' in request.auth.token) || request.auth.token.email == null || incoming().email == request.auth.token.email) &&
+          // Self-registration can never pick its own title, achievements, history or documents.
+          incoming().get('designation', 'আবেদনকারী') == 'আবেদনকারী' &&
+          incoming().get('designationEn', 'Applicant') == 'Applicant' &&
+          !('achievements' in incoming()) &&
+          !('committeeHistory' in incoming()) &&
+          !('documents' in incoming())
         )
       );
 
@@ -421,11 +433,21 @@ service cloud.firestore {
         isSignedIn() && resource.data.id == request.auth.uid
       );
       allow create: if isSignedIn() && isValidId(memberId) && isValidDirectoryEntry(incoming(), memberId) && (
-        isAdmin() || (request.auth.uid == memberId && incoming().status == 'Pending')
+        isAdmin() || (
+          request.auth.uid == memberId &&
+          incoming().status == 'Pending' &&
+          // A pending applicant cannot give themselves a public title.
+          incoming().get('designation', 'আবেদনকারী') == 'আবেদনকারী' &&
+          incoming().get('designationEn', 'Applicant') == 'Applicant'
+        )
       );
       allow update: if isSignedIn() && isValidId(memberId) && isValidDirectoryEntry(incoming(), memberId) && (
         isAdmin() || (
           request.auth.uid == memberId &&
+          // Owners may only touch their own display fields; title, status and IDs stay admin-controlled.
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'fullNameEn', 'avatarUrl', 'bloodGroup'
+          ]) &&
           incoming().status == existing().status &&
           incoming().memberId == existing().memberId
         )
@@ -450,16 +472,31 @@ service cloud.firestore {
       allow get: if isValidId(eventId);
       allow list: if true;
       allow create: if isSecretary() && isValidId(eventId) && isValidEvent(incoming(), eventId);
+      // A member can only change participantsCount by exactly one, in the same batch as
+      // creating (count + 1) or deleting (count - 1) their own RSVP document.
       allow update: if isValidId(eventId) && isValidEvent(incoming(), eventId) && (
         isSecretary() || (
           isActiveMember() &&
           incoming().diff(existing()).affectedKeys().hasOnly(['participantsCount']) &&
           (
-            (incoming().participantsCount == existing().participantsCount + 1 &&
-             existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid))) ||
-            (incoming().participantsCount == existing().participantsCount - 1 &&
-             incoming().participantsCount >= 0 &&
-             !existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid)))
+            (
+              incoming().participantsCount == existing().participantsCount + 1 &&
+              incoming().participantsCount <= incoming().get('maxParticipants', 100000) &&
+              !exists(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid)) &&
+              existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid))
+            ) ||
+            (
+              existing().participantsCount > 0 &&
+              incoming().participantsCount == existing().participantsCount - 1 &&
+              exists(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid)) &&
+              !existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid))
+            ) ||
+            (
+              existing().participantsCount == 0 &&
+              incoming().participantsCount == 0 &&
+              exists(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid)) &&
+              !existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid))
+            )
           )
         )
       );
@@ -470,12 +507,29 @@ service cloud.firestore {
           request.auth.uid == userId || isSecretary()
         );
         allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+        // Creating an RSVP must come with the matching participantsCount + 1 in the same batch.
         allow create: if isActiveMember() && isValidId(eventId) && isValidId(userId) &&
           request.auth.uid == userId &&
           isValidEventRsvp(incoming(), eventId, userId) &&
-          exists(/databases/$(database)/documents/events/$(eventId));
+          exists(/databases/$(database)/documents/events/$(eventId)) &&
+          getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantsCount ==
+            get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount + 1;
+        // Deleting your own RSVP must come with the matching participantsCount - 1 in the same batch.
         allow delete: if isSignedIn() && isValidId(eventId) && isValidId(userId) && (
-          request.auth.uid == userId || isSecretary()
+          isSecretary() || (
+            request.auth.uid == userId &&
+            (
+              (
+                get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount > 0 &&
+                getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantsCount ==
+                  get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount - 1
+              ) ||
+              (
+                get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount == 0 &&
+                getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantsCount == 0
+              )
+            )
+          )
         );
       }
     }
