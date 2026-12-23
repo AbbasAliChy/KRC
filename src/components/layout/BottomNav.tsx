@@ -18,7 +18,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentScreen, onNavigate 
 
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-xl border-t border-slate-200/90 pb-safe shadow-[0_-4px_20px_rgba(0,0,0,0.06)]">
-      <div className="max-w-[430px] mx-auto px-2 flex items-center justify-around h-16">
+      <div className="max-w-5xl mx-auto px-2 flex items-center justify-around h-16">
         {/* 1. Home */}
         <button
           onClick={() => onNavigate('home')}

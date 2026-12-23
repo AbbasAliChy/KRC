@@ -94,17 +94,31 @@ describe('Authentication, Cross-Device Member ID & Logout Cache Security', () =>
     expect(normalizeMemberId('KRC_DEV_001')).toBe('KRC_DEV_001');
   });
 
-  it('resolves login email from cloud member_id_index even when localStorage is completely empty (new phone/browser)', async () => {
-    mockState.docs.set('member_id_index/KRC-26-1024', {
-      memberId: 'KRC-26-1024',
-      email: 'member1024@kanchanaclub.org',
-      uid: 'uid-1024',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-    });
+  it('maps permission-denied on proposed Member ID lookup to a friendly duplicate-ID error', async () => {
+    const { getDoc } = await import('firebase/firestore');
+    vi.mocked(getDoc).mockRejectedValueOnce(
+      Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' })
+    );
 
-    expect(localStorage.length).toBe(0);
-    const resolvedEmail = await dataService.resolveEmailByMemberId('krc-26-1024');
-    expect(resolvedEmail).toBe('member1024@kanchanaclub.org');
+    await expect(
+      dataService.allocateUniqueMemberId('__precheck__', 'KRC-26-1024')
+    ).rejects.toThrow('ইতিমধ্যে অন্য সদস্য ব্যবহার করছেন');
+  });
+
+  it('retries auto-generated Member ID when permission-denied indicates collision', async () => {
+    const { getDoc } = await import('firebase/firestore');
+    vi.mocked(getDoc)
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' })
+      )
+      .mockResolvedValueOnce({
+        exists: () => false,
+        data: () => undefined,
+      } as never);
+
+    const allocated = await dataService.allocateUniqueMemberId('uid-new');
+    expect(allocated).toMatch(/^KRC-\d{2}-\d{4}$/);
+    expect(vi.mocked(getDoc)).toHaveBeenCalledTimes(2);
   });
 
   it('rejects duplicate proposed Member ID belonging to another UID', async () => {

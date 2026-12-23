@@ -208,30 +208,20 @@ class DataService {
   }
 
   // ==========================================
-  // CROSS-DEVICE MEMBER ID LOOKUP & UNIQUENESS
+  // MEMBER ID UNIQUENESS INDEX
   // ==========================================
-  async resolveEmailByMemberId(rawMemberId: string): Promise<string | null> {
-    const normalized = normalizeMemberId(rawMemberId);
-    if (!normalized) return null;
-
-    // 1. Check cloud member_id_index (works cleanly on fresh devices/browsers)
-    try {
-      const idxSnap = await getDoc(doc(db, 'member_id_index', normalized));
-      if (idxSnap.exists()) {
-        const data = idxSnap.data() as { email?: string };
-        if (data.email) return data.email.trim();
-      }
-    } catch (e) {
-      console.warn('Cloud member_id_index lookup failed:', e);
+  private isPermissionDeniedError(err: unknown): boolean {
+    if (!err || typeof err !== 'object') {
+      const text = String(err || '').toLowerCase();
+      return text.includes('permission-denied') || text.includes('insufficient permissions');
     }
-
-    // 2. Fallback to authenticated local cache if same session already cached it
-    if (auth.currentUser) {
-      const localMatch = this.getMemberById(rawMemberId);
-      if (localMatch?.email) return localMatch.email;
-    }
-
-    return null;
+    const code = 'code' in err ? String((err as { code?: unknown }).code || '').toLowerCase() : '';
+    const message = 'message' in err ? String((err as { message?: unknown }).message || '').toLowerCase() : '';
+    return (
+      code.includes('permission-denied') ||
+      message.includes('permission-denied') ||
+      message.includes('insufficient permissions')
+    );
   }
 
   async ensureMemberIdIndex(member: UserProfile): Promise<void> {
@@ -264,12 +254,20 @@ class DataService {
         throw new Error('সদস্য আইডি ফরম্যাট সঠিক নয়। শুধুমাত্র ইংরেজি অক্ষর, সংখ্যা ও হাইফেন ব্যবহার করুন।');
       }
 
-      const snap = await getDoc(doc(db, 'member_id_index', normalized));
-      if (snap.exists()) {
-        const data = snap.data() as { uid?: string };
-        if (data.uid && data.uid !== uid) {
+      try {
+        const snap = await getDoc(doc(db, 'member_id_index', normalized));
+        if (snap.exists()) {
+          const data = snap.data() as { uid?: string };
+          if (data.uid && data.uid !== uid) {
+            throw new Error('এই সদস্য আইডিটি ইতিমধ্যে অন্য সদস্য ব্যবহার করছেন। অনুগ্রহ করে ভিন্ন আইডি দিন।');
+          }
+        }
+      } catch (err) {
+        // Under hardened rules, reading an existing index doc owned by another user throws permission-denied.
+        if (this.isPermissionDeniedError(err)) {
           throw new Error('এই সদস্য আইডিটি ইতিমধ্যে অন্য সদস্য ব্যবহার করছেন। অনুগ্রহ করে ভিন্ন আইডি দিন।');
         }
+        throw err;
       }
       return cleanProposed;
     }
@@ -283,6 +281,10 @@ class DataService {
           return candidate;
         }
       } catch (err) {
+        // permission-denied means this candidate ID already exists under another member; retry with a new ID.
+        if (this.isPermissionDeniedError(err)) {
+          continue;
+        }
         // Fallback check if offline/transient lookup error; still prefer random non-colliding ID
         console.warn('Member ID uniqueness probe warning:', err);
         return candidate;

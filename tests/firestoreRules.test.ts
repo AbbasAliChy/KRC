@@ -61,9 +61,11 @@ describe('Firestore Security Rules Structural & Least-Privilege Audit', () => {
     expect(membersBlock).toContain('incoming().status == existing().status');
   });
 
-  it('protects /member_id_index against bulk listing while allowing single-ID lookup', () => {
+  it('protects /member_id_index against email leaks and bulk listing while allowing free-ID checks', () => {
     const indexBlock = extractMatchBlock('/member_id_index/{memberIdKey}');
-    expect(indexBlock).toContain('allow get: if isValidId(memberIdKey);');
+    expect(indexBlock).not.toContain('allow get: if isValidId(memberIdKey);');
+    expect(indexBlock).toContain('resource == null');
+    expect(indexBlock).toContain('resource.data.uid == request.auth.uid || isAdmin()');
     expect(indexBlock).toContain('allow list: if false;');
     expect(indexBlock).toContain('isValidMemberIdIndex(incoming())');
   });

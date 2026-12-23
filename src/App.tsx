@@ -20,7 +20,6 @@ import {
 // Layout & Common Components
 import { Header } from './components/layout/Header';
 import { BottomNav } from './components/layout/BottomNav';
-import { MobileStatusBar } from './components/layout/MobileStatusBar';
 import { DrawerMenu } from './components/layout/DrawerMenu';
 import { NotificationModal } from './components/common/NotificationModal';
 import { OfflineBanner } from './components/common/OfflineBanner';
@@ -54,7 +53,7 @@ import { AboutContactPage } from './pages/AboutContactPage';
 import { BloodBankPage } from './pages/BloodBankPage';
 import { testConnection, getFriendlyErrorMessage } from './lib/firebase';
 
-import { Smartphone, Monitor, AlertCircle, CheckCircle2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 
 type ScreenName =
   | 'splash'
@@ -109,7 +108,6 @@ function MainAppContent() {
   // Layout UI states
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
-  const [isMobileFrameView, setIsMobileFrameView] = useState(true);
   const [toast, setToast] = useState<{ type: 'error' | 'success' | 'info'; message: string } | null>(null);
 
   const showToast = useCallback((type: 'error' | 'success' | 'info', message: string) => {
@@ -659,29 +657,20 @@ function MainAppContent() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 sm:bg-gradient-to-b sm:from-slate-950 sm:via-slate-900 sm:to-slate-950 flex flex-col items-center justify-start sm:py-6 sm:px-4">
+    <div className="min-h-screen bg-slate-50 flex flex-col">
       <OfflineBanner />
 
-      <div
-        className={`w-full bg-slate-50 min-h-screen flex flex-col relative transition-all duration-300 ${
-          isMobileFrameView
-            ? 'max-w-[430px] rounded-none sm:rounded-[44px] shadow-2xl sm:border-[7px] sm:border-slate-800 overflow-hidden sm:min-h-[860px]'
-            : 'max-w-2xl shadow-md sm:rounded-2xl overflow-hidden'
-        }`}
-      >
-        <MobileStatusBar />
+      <Header
+        onOpenDrawer={() => setIsDrawerOpen(true)}
+        onOpenNotifications={() => setIsNotificationOpen(true)}
+        unreadCount={unreadCount}
+        currentScreen={screen}
+        onNavigate={navigateTo}
+      />
 
-        <Header
-          onOpenDrawer={() => setIsDrawerOpen(true)}
-          onOpenNotifications={() => setIsNotificationOpen(true)}
-          unreadCount={unreadCount}
-          currentScreen={screen}
-          onNavigate={navigateTo}
-        />
-
-        {/* Non-blocking In-App Toast Banner */}
-        {toast && (
-          <div className="px-3 pt-2 z-40">
+      {/* Non-blocking In-App Toast Banner */}
+      {toast && (
+        <div className="w-full max-w-5xl mx-auto px-3 sm:px-4 pt-2 z-40">
             <div
               className={`p-3 rounded-2xl border text-xs font-semibold flex items-start justify-between gap-2 shadow-sm animate-in fade-in duration-150 ${
                 toast.type === 'error'
@@ -711,73 +700,52 @@ function MainAppContent() {
           </div>
         )}
 
-        <main className="flex-1 p-3 sm:p-4 pb-20">
-          {renderScreen()}
-        </main>
+      <main className="flex-1 w-full max-w-5xl mx-auto p-3 sm:p-4 pb-24">
+        {renderScreen()}
+      </main>
 
-        <BottomNav
-          currentScreen={screen}
-          onNavigate={navigateTo}
-          onOpenMore={() => setIsDrawerOpen(true)}
-        />
+      <BottomNav
+        currentScreen={screen}
+        onNavigate={navigateTo}
+        onOpenMore={() => setIsDrawerOpen(true)}
+      />
 
-        <DrawerMenu
-          isOpen={isDrawerOpen}
-          onClose={() => setIsDrawerOpen(false)}
-          onNavigate={navigateTo}
-          currentScreen={screen}
-        />
+      <DrawerMenu
+        isOpen={isDrawerOpen}
+        onClose={() => setIsDrawerOpen(false)}
+        onNavigate={navigateTo}
+        currentScreen={screen}
+      />
 
-        <NotificationModal
-          isOpen={isNotificationOpen}
-          onClose={() => setIsNotificationOpen(false)}
-          notifications={notifications}
-          onMarkAllRead={handleMarkAllNotificationsRead}
-          onSelectNotification={(notif) => {
-            if (notif.linkScreen) {
-              navigateTo(notif.linkScreen);
-            }
-          }}
-        />
+      <NotificationModal
+        isOpen={isNotificationOpen}
+        onClose={() => setIsNotificationOpen(false)}
+        notifications={notifications}
+        onMarkAllRead={handleMarkAllNotificationsRead}
+        onSelectNotification={(notif) => {
+          if (notif.linkScreen) {
+            navigateTo(notif.linkScreen);
+          }
+        }}
+      />
 
-        <CreateNoticeModal
-          isOpen={isCreateNoticeOpen}
-          onClose={() => setIsCreateNoticeOpen(false)}
-          onSave={handleCreateNotice}
-        />
+      <CreateNoticeModal
+        isOpen={isCreateNoticeOpen}
+        onClose={() => setIsCreateNoticeOpen(false)}
+        onSave={handleCreateNotice}
+      />
 
-        <CreateEventModal
-          isOpen={isCreateEventOpen}
-          onClose={() => setIsCreateEventOpen(false)}
-          onSave={handleCreateEvent}
-        />
+      <CreateEventModal
+        isOpen={isCreateEventOpen}
+        onClose={() => setIsCreateEventOpen(false)}
+        onSave={handleCreateEvent}
+      />
 
-        <AddTransactionModal
-          isOpen={isAddTransactionOpen}
-          onClose={() => setIsAddTransactionOpen(false)}
-          onSave={handleAddTransaction}
-        />
-      </div>
-
-      <div className="fixed bottom-3 right-3 z-40 hidden md:block">
-        <button
-          onClick={() => setIsMobileFrameView(!isMobileFrameView)}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/90 text-white text-xs font-semibold shadow-lg hover:bg-slate-950 transition cursor-pointer backdrop-blur-xs border border-slate-700"
-          title="Toggle Mobile Screen Frame vs Full Width"
-        >
-          {isMobileFrameView ? (
-            <>
-              <Monitor className="w-3.5 h-3.5 text-blue-400" />
-              <span>Full View</span>
-            </>
-          ) : (
-            <>
-              <Smartphone className="w-3.5 h-3.5 text-amber-400" />
-              <span>Mobile Phone Frame (390px)</span>
-            </>
-          )}
-        </button>
-      </div>
+      <AddTransactionModal
+        isOpen={isAddTransactionOpen}
+        onClose={() => setIsAddTransactionOpen(false)}
+        onSave={handleAddTransaction}
+      />
     </div>
   );
 }
