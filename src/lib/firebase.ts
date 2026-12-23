@@ -14,7 +14,7 @@ import {
   reauthenticateWithCredential,
   User as FirebaseUser,
 } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer, setDoc } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, getDocFromServer, setDoc } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 // Initialize Firebase SDK with applet config
@@ -111,13 +111,22 @@ export function getFriendlyErrorMessage(
       ? 'অনুমতি নেই: এই কাজটি করার জন্য আপনার প্রয়োজনীয় অনুমতি নেই।'
       : 'Permission denied: Insufficient privileges.';
   }
-  if (lower.includes('invalid-credential') || lower.includes('wrong-password')) {
+  if (
+    lower.includes('invalid-credential') ||
+    lower.includes('wrong-password') ||
+    lower.includes('user-not-found')
+  ) {
     return isBn ? 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।' : 'Invalid email or password.';
+  }
+  if (lower.includes('already-exists')) {
+    return isBn
+      ? 'এই তথ্যটি ইতিমধ্যে নিবন্ধিত রয়েছে। অনুগ্রহ করে ভিন্ন তথ্য ব্যবহার করুন।'
+      : 'This record already exists.';
   }
   if (lower.includes('user-disabled')) {
     return isBn ? 'এই অ্যাকাউন্টটি সাময়িকভাবে নিষ্ক্রিয় করা হয়েছে।' : 'This account has been disabled.';
   }
-  if (lower.includes('too-many-requests')) {
+  if (lower.includes('too-many-requests') || lower.includes('resource-exhausted')) {
     return isBn ? 'অতিরিক্ত চেষ্টার কারণে সাময়িকভাবে ব্লক করা হয়েছে। কিছুক্ষণ পর চেষ্টা করুন।' : 'Too many attempts. Please try again later.';
   }
   if (lower.includes('network-request-failed')) {
@@ -326,15 +335,26 @@ export async function ensureAdminRecord(
   uid: string,
   email: string,
   role: 'admin' | 'super_admin' = 'super_admin'
-): Promise<void> {
+): Promise<boolean> {
+  const normalizedEmail = email.trim().toLowerCase();
   try {
-    await setDoc(doc(db, 'admins', uid), {
+    const adminRef = doc(db, 'admins', uid);
+    const snap = await getDoc(adminRef);
+    if (snap.exists()) {
+      const data = snap.data() as { role?: string; email?: string; uid?: string };
+      if (data.uid === uid && data.role === role && data.email === normalizedEmail) {
+        return true;
+      }
+    }
+    await setDoc(adminRef, {
       uid,
-      email: email.toLowerCase(),
+      email: normalizedEmail,
       role,
-      updatedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString().slice(0, 50),
     });
+    return true;
   } catch (e) {
-    console.warn('Could not set admin record in Firestore:', e);
+    console.warn('Could not sync admin record in Firestore:', e);
+    return false;
   }
 }

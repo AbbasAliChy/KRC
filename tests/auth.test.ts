@@ -65,17 +65,46 @@ vi.mock('firebase/firestore', () => ({
       deletes: [] as Array<{ path: string }>,
       set(ref: { path: string }, data: Record<string, unknown>) {
         ops.sets.push({ path: ref.path, data });
-        mockState.docs.set(ref.path, data);
       },
       delete(ref: { path: string }) {
         ops.deletes.push({ path: ref.path });
-        mockState.docs.delete(ref.path);
       },
       commit: async () => {
+        for (const s of ops.sets) {
+          mockState.docs.set(s.path, s.data);
+        }
+        for (const d of ops.deletes) {
+          mockState.docs.delete(d.path);
+        }
         mockState.batches.push(ops);
       },
     };
     return ops;
+  }),
+  runTransaction: vi.fn(async (_db: unknown, updateFn: (tx: unknown) => Promise<unknown>) => {
+    const pending = new Map<string, Record<string, unknown> | null>();
+    const tx = {
+      get: async (ref: { path: string }) => {
+        const data = mockState.docs.get(ref.path);
+        return { exists: () => Boolean(data), data: () => data };
+      },
+      set: (ref: { path: string }, data: Record<string, unknown>) => {
+        pending.set(ref.path, data);
+      },
+      update: (ref: { path: string }, partial: Record<string, unknown>) => {
+        const prev = mockState.docs.get(ref.path) || {};
+        pending.set(ref.path, { ...prev, ...partial });
+      },
+      delete: (ref: { path: string }) => {
+        pending.set(ref.path, null);
+      },
+    };
+    const result = await updateFn(tx);
+    for (const [k, v] of pending.entries()) {
+      if (v === null) mockState.docs.delete(k);
+      else mockState.docs.set(k, v);
+    }
+    return result;
   }),
 }));
 
@@ -94,44 +123,146 @@ describe('Authentication, Cross-Device Member ID & Logout Cache Security', () =>
     expect(normalizeMemberId('KRC_DEV_001')).toBe('KRC_DEV_001');
   });
 
-  it('maps permission-denied on proposed Member ID lookup to a friendly duplicate-ID error', async () => {
-    const { getDoc } = await import('firebase/firestore');
-    vi.mocked(getDoc).mockRejectedValueOnce(
-      Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' })
-    );
+  it('validates canonical proposed Member ID format before creating an account', () => {
+    expect(dataService.validateProposedMemberId(' krc-26-1024 ')).toBe('KRC-26-1024');
+    expect(() => dataService.validateProposedMemberId('a')).toThrow();
+    expect(() => dataService.validateProposedMemberId('!!')).toThrow();
+  });
+
+  it('rejects duplicate proposed Member ID atomically during registerMember when batch hits permission-denied', async () => {
+    const { writeBatch } = await import('firebase/firestore');
+    mockState.currentUser = {
+      uid: 'uid-dup',
+      email: 'dup@example.com',
+      emailVerified: true,
+    };
+    vi.mocked(writeBatch).mockImplementationOnce(() => ({
+      set: () => undefined,
+      delete: () => undefined,
+      commit: async () => {
+        throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+      },
+    }) as never);
 
     await expect(
-      dataService.allocateUniqueMemberId('__precheck__', 'KRC-26-1024')
+      dataService.registerMember({
+        id: 'uid-dup',
+        fullName: 'ডুপ্লিকেট',
+        fullNameEn: 'Duplicate',
+        mobile: '01811111111',
+        email: 'dup@example.com',
+        address: 'কাঞ্চনা',
+        addressEn: 'Kanchana',
+        proposedMemberId: 'KRC-26-1024',
+      })
     ).rejects.toThrow('ইতিমধ্যে অন্য সদস্য ব্যবহার করছেন');
   });
 
-  it('retries auto-generated Member ID when permission-denied indicates collision', async () => {
-    const { getDoc } = await import('firebase/firestore');
-    vi.mocked(getDoc)
-      .mockRejectedValueOnce(
-        Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' })
-      )
-      .mockResolvedValueOnce({
-        exists: () => false,
-        data: () => undefined,
-      } as never);
+  it('retries auto-generated Member ID on atomic batch collision', async () => {
+    const { writeBatch } = await import('firebase/firestore');
+    mockState.currentUser = {
+      uid: 'uid-retry',
+      email: 'retry@example.com',
+      emailVerified: true,
+    };
 
-    const allocated = await dataService.allocateUniqueMemberId('uid-new');
-    expect(allocated).toMatch(/^KRC-\d{2}-\d{4}$/);
-    expect(vi.mocked(getDoc)).toHaveBeenCalledTimes(2);
-  });
+    const origImpl = vi.mocked(writeBatch).getMockImplementation();
+    vi.mocked(writeBatch).mockImplementationOnce(() => ({
+      set: () => undefined,
+      delete: () => undefined,
+      commit: async () => {
+        throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+      },
+    }) as never);
 
-  it('rejects duplicate proposed Member ID belonging to another UID', async () => {
-    mockState.docs.set('member_id_index/KRC-26-2001', {
-      memberId: 'KRC-26-2001',
-      email: 'other@example.com',
-      uid: 'uid-existing',
-      updatedAt: '2026-01-01T00:00:00.000Z',
+    const created = await dataService.registerMember({
+      id: 'uid-retry',
+      fullName: 'নতুন সদস্য',
+      fullNameEn: 'New Member',
+      mobile: '01812345678',
+      email: 'retry@example.com',
+      address: 'কাঞ্চনা',
+      addressEn: 'Kanchana',
     });
 
+    expect(created.memberId).toMatch(/^KRC-\d{2}-\d{6}$/);
+    expect(mockState.docs.get(`member_id_index/${created.memberId}`)).toMatchObject({
+      uid: 'uid-retry',
+      email: 'retry@example.com',
+    });
+    if (origImpl) vi.mocked(writeBatch).mockImplementation(origImpl);
+  });
+
+  it('blocks registerMember when target uid does not match authenticated user', async () => {
+    mockState.currentUser = {
+      uid: 'uid-real',
+      email: 'real@example.com',
+      emailVerified: true,
+    };
+
     await expect(
-      dataService.allocateUniqueMemberId('uid-new', 'krc-26-2001')
+      dataService.registerMember({
+        id: 'uid-other',
+        fullName: 'Spoof',
+        fullNameEn: 'Spoof',
+        mobile: '',
+        email: 'real@example.com',
+        address: '',
+        addressEn: '',
+      })
     ).rejects.toThrow();
+  });
+
+  it('keeps member_id_index consistent when admin updates memberId or deletes a member', async () => {
+    mockState.currentUser = {
+      uid: 'uid-super',
+      email: 'abbasalictg01815@gmail.com',
+      emailVerified: true,
+    };
+
+    const existing = {
+      id: 'uid-m1',
+      memberId: 'KRC-26-1001',
+      fullName: 'সদস্য ১',
+      fullNameEn: 'Member 1',
+      mobile: '01811111111',
+      email: 'm1@example.com',
+      address: 'কাঞ্চনা',
+      addressEn: 'Kanchana',
+      role: 'member' as const,
+      status: 'Active' as const,
+      avatarUrl: '',
+      joinedDate: '২০২৬',
+      joinedDateEn: '2026',
+    };
+    localStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify([existing]));
+    mockState.docs.set('members/uid-m1', { ...existing });
+    mockState.docs.set('member_directory/uid-m1', { id: 'uid-m1', memberId: 'KRC-26-1001', fullName: 'সদস্য ১', fullNameEn: 'Member 1', status: 'Active' });
+    mockState.docs.set('member_id_index/KRC-26-1001', { memberId: 'KRC-26-1001', email: 'm1@example.com', uid: 'uid-m1', updatedAt: '2026-01-01' });
+
+    // Rotating memberId creates new index doc and removes stale old index doc atomically
+    await dataService.updateMemberProfile(
+      { id: 'uid-m1', memberId: 'krc-26-2002', email: 'M1-NEW@example.com' },
+      'super_admin',
+      'uid-super'
+    );
+    expect(mockState.docs.get('member_id_index/KRC-26-1001')).toBeUndefined();
+    expect(mockState.docs.get('member_id_index/KRC-26-2002')).toMatchObject({
+      memberId: 'KRC-26-2002',
+      email: 'm1-new@example.com',
+      uid: 'uid-m1',
+    });
+
+    // Regular admin cannot delete another admin
+    const adminTarget = { ...existing, id: 'uid-adm-2', memberId: 'KRC-ADM-2', role: 'admin' as const };
+    mockState.docs.set('members/uid-adm-2', adminTarget);
+    await expect(dataService.deleteMember('uid-adm-2', 'admin', 'uid-adm-1')).rejects.toThrow();
+
+    // Super admin deleting member removes member, directory, and index records atomically
+    await dataService.deleteMember('uid-m1', 'super_admin', 'uid-super');
+    expect(mockState.docs.get('members/uid-m1')).toBeUndefined();
+    expect(mockState.docs.get('member_directory/uid-m1')).toBeUndefined();
+    expect(mockState.docs.get('member_id_index/KRC-26-2002')).toBeUndefined();
   });
 
   it('creates new non-master registrations as Pending guests with clean empty profile defaults', async () => {

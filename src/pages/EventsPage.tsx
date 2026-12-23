@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { ClubEvent, EventStatus } from '../types';
 import { Badge } from '../components/common/Badge';
 import { CreateEventModal } from '../components/forms/CreateEventModal';
-import { Calendar, MapPin, Clock, Users, Plus, ArrowRight, Sparkles } from 'lucide-react';
+import { Calendar, MapPin, Users, Plus, ArrowRight, Sparkles } from 'lucide-react';
 
 interface EventsPageProps {
   events: ClubEvent[];

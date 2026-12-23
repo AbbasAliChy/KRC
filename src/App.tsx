@@ -94,7 +94,7 @@ const EMPTY_FINANCE_SUMMARY: FinancialSummary = {
 
 function MainAppContent() {
   const { language } = useLanguage();
-  const { currentUser, currentRole, firebaseUser, logout } = useAuth();
+  const { currentUser, currentRole, firebaseUser, authError, logout } = useAuth();
   const isBn = language === 'bn';
 
   useEffect(() => {
@@ -667,6 +667,16 @@ function MainAppContent() {
         currentScreen={screen}
         onNavigate={navigateTo}
       />
+
+      {/* Authentication Profile Sync Error Banner */}
+      {authError && (
+        <div className="w-full max-w-5xl mx-auto px-3 sm:px-4 pt-2 z-40">
+          <div className="p-3 rounded-2xl border bg-rose-50 border-rose-200 text-rose-800 text-xs font-semibold flex items-start gap-2 shadow-sm">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span>{authError}</span>
+          </div>
+        </div>
+      )}
 
       {/* Non-blocking In-App Toast Banner */}
       {toast && (

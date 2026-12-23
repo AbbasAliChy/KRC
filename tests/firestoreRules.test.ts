@@ -61,13 +61,28 @@ describe('Firestore Security Rules Structural & Least-Privilege Audit', () => {
     expect(membersBlock).toContain('incoming().status == existing().status');
   });
 
-  it('protects /member_id_index against email leaks and bulk listing while allowing free-ID checks', () => {
+  it('protects /member_id_index against unauthenticated probing, enumeration, and orphan reservations', () => {
     const indexBlock = extractMatchBlock('/member_id_index/{memberIdKey}');
     expect(indexBlock).not.toContain('allow get: if isValidId(memberIdKey);');
-    expect(indexBlock).toContain('resource == null');
-    expect(indexBlock).toContain('resource.data.uid == request.auth.uid || isAdmin()');
+    expect(indexBlock).not.toContain('resource == null ||');
+    expect(indexBlock).toMatch(/allow\s+get:\s*if\s+isSignedIn\(\)/);
+    expect(indexBlock).toContain('resource != null && resource.data.uid == request.auth.uid');
     expect(indexBlock).toContain('allow list: if false;');
-    expect(indexBlock).toContain('isValidMemberIdIndex(incoming())');
+    expect(indexBlock).toContain('isValidMemberIdIndex(incoming(), memberIdKey)');
+    expect(indexBlock).toContain('existsAfter(/databases/$(database)/documents/members/');
+    expect(indexBlock).toContain('existing().uid == incoming().uid');
+  });
+
+  it('enforces atomic cross-collection consistency across members, member_directory, and member_id_index', () => {
+    expect(rulesContent).toContain('function isCanonicalMemberId(val)');
+    const membersBlock = extractMatchBlock('/members/{memberId}');
+    expect(membersBlock).toContain('existsAfter(/databases/$(database)/documents/member_id_index/');
+    expect(membersBlock).toContain('existsAfter(/databases/$(database)/documents/member_directory/');
+    expect(membersBlock).toContain('allow list: if isAdmin();');
+
+    const directoryBlock = extractMatchBlock('/member_directory/{memberId}');
+    expect(directoryBlock).toContain('existsAfter(/databases/$(database)/documents/members/');
+    expect(directoryBlock).toContain("!(get(/databases/$(database)/documents/members/$(memberId)).data.role in ['admin', 'super_admin'])");
   });
 
   it('enforces explicit donor phoneConsent and Active membership on /blood_donors', () => {
@@ -94,7 +109,7 @@ describe('Firestore Security Rules Structural & Least-Privilege Audit', () => {
     expect(albumsBlock).toContain('isSecretary()');
   });
 
-  it('restricts financial ledger and active-member RSVPs', () => {
+  it('restricts financial ledger and enforces RSVP status, capacity, and atomic counter sync', () => {
     const txBlock = extractMatchBlock('/transactions/{transactionId}');
     expect(txBlock).toContain('allow get: if isTreasurer()');
     expect(txBlock).toContain('allow list: if isTreasurer()');
@@ -102,5 +117,8 @@ describe('Firestore Security Rules Structural & Least-Privilege Audit', () => {
     const eventsBlock = extractMatchBlock('/events/{eventId}');
     expect(eventsBlock).toContain('isActiveMember()');
     expect(eventsBlock).toContain('existsAfter(');
+    expect(eventsBlock).toContain("existing().status in ['upcoming', 'ongoing']");
+    expect(eventsBlock).toContain("existing().get('maxParticipants', 100000)");
+    expect(eventsBlock).toContain("get(/databases/$(database)/documents/events/$(eventId)).data.status in ['upcoming', 'ongoing']");
   });
 });

@@ -30,7 +30,9 @@ service cloud.firestore {
 
     function isVerifiedAdminEmail() {
       return isSignedIn() &&
-        request.auth.token.email == 'abbasalictg01815@gmail.com' &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'abbasalictg01815@gmail.com' &&
         request.auth.token.email_verified == true;
     }
 
@@ -45,8 +47,13 @@ service cloud.firestore {
     function isAdmin() {
       return isVerifiedAdminEmail() || (
         isSignedIn() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['admin', 'super_admin']
       );
+    }
+
+    function isCanonicalMemberId(val) {
+      return val is string && val.size() >= 3 && val.size() <= 30 && val.matches('^[A-Z0-9_\\-]+$');
     }
 
     function hasActiveMemberRole(allowedRoles) {
@@ -108,12 +115,15 @@ service cloud.firestore {
         data.updatedAt is string && data.updatedAt.size() <= 50;
     }
 
-    function isValidMemberIdIndex(data) {
+    function isValidMemberIdIndex(data, memberIdKey) {
       return data.keys().hasAll(['memberId', 'email', 'uid', 'updatedAt']) &&
         data.keys().hasOnly(['memberId', 'email', 'uid', 'updatedAt']) &&
-        data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 30 &&
+        isCanonicalMemberId(data.memberId) &&
+        memberIdKey == data.memberId &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.email == data.email.lower() &&
         data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        isValidId(data.uid) &&
         data.updatedAt is string && data.updatedAt.size() <= 50;
     }
 
@@ -126,10 +136,11 @@ service cloud.firestore {
           'designation', 'designationEn', 'committeeHistory', 'stats', 'achievements', 'documents'
         ]) &&
         data.id == memberDocId &&
-        data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 30 &&
+        isCanonicalMemberId(data.memberId) &&
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
         isOptionalString(data, 'fullNameEn', 100) &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.email == data.email.lower() &&
         data.mobile is string && data.mobile.size() >= 0 && data.mobile.size() <= 25 &&
         data.role in ['guest', 'member', 'committee_member', 'treasurer', 'secretary', 'admin', 'super_admin'] &&
         data.status in ['Pending', 'Active', 'Rejected', 'Suspended', 'Former'] &&
@@ -158,7 +169,7 @@ service cloud.firestore {
           'designation', 'designationEn'
         ]) &&
         data.id == memberDocId &&
-        data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 30 &&
+        isCanonicalMemberId(data.memberId) &&
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
         data.fullNameEn is string && data.fullNameEn.size() >= 1 && data.fullNameEn.size() <= 100 &&
         data.status in ['Pending', 'Active', 'Rejected', 'Suspended', 'Former'] &&
@@ -336,24 +347,56 @@ service cloud.firestore {
     }
 
     // =====================================================
-    // MEMBER ID UNIQUENESS INDEX (NOT PUBLIC: HOLDS EMAILS)
+    // MEMBER ID UNIQUENESS INDEX (STRICTLY PRIVATE & ATOMIC)
     // =====================================================
     match /member_id_index/{memberIdKey} {
-      // Documents hold the member's email, so only the owner or an admin can read an existing one.
-      // Reading a key that does not exist is still allowed so the app can check that an ID is free.
-      // Collection listing is strictly forbidden.
-      allow get: if isValidId(memberIdKey) && (
-        resource == null || (
-          isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin())
-        )
+      // Unauthenticated and non-owner probing is strictly forbidden (zero enumeration oracle).
+      // Owners can read only their own existing index doc; admins can read any index doc.
+      allow get: if isSignedIn() && isValidId(memberIdKey) && (
+        isAdmin() || (resource != null && resource.data.uid == request.auth.uid)
       );
       allow list: if false;
-      allow create: if isSignedIn() && isValidId(memberIdKey) && isValidMemberIdIndex(incoming()) && (
-        isAdmin() || incoming().uid == request.auth.uid
+      // Creating an index doc requires canonical ID matching key AND atomic sync with members/{uid}.
+      allow create: if isSignedIn() && isValidId(memberIdKey) && isValidMemberIdIndex(incoming(), memberIdKey) && (
+        (
+          isSuperAdmin() &&
+          existsAfter(/databases/$(database)/documents/members/$(incoming().uid)) &&
+          getAfter(/databases/$(database)/documents/members/$(incoming().uid)).data.memberId == incoming().memberId &&
+          getAfter(/databases/$(database)/documents/members/$(incoming().uid)).data.email == incoming().email
+        ) ||
+        (
+          isAdmin() &&
+          existsAfter(/databases/$(database)/documents/members/$(incoming().uid)) &&
+          !(getAfter(/databases/$(database)/documents/members/$(incoming().uid)).data.role in ['admin', 'super_admin']) &&
+          getAfter(/databases/$(database)/documents/members/$(incoming().uid)).data.memberId == incoming().memberId &&
+          getAfter(/databases/$(database)/documents/members/$(incoming().uid)).data.email == incoming().email
+        ) ||
+        (
+          incoming().uid == request.auth.uid &&
+          'email' in request.auth.token &&
+          request.auth.token.email is string &&
+          incoming().email == request.auth.token.email.lower() &&
+          existsAfter(/databases/$(database)/documents/members/$(request.auth.uid)) &&
+          getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.memberId == incoming().memberId &&
+          getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.email == incoming().email
+        )
       );
-      allow update: if isSignedIn() && isValidId(memberIdKey) && isValidMemberIdIndex(incoming()) && (
-        isSuperAdmin() ||
-        (isAdmin() && existing().uid == incoming().uid) ||
+      allow update: if isSignedIn() && isValidId(memberIdKey) && isValidMemberIdIndex(incoming(), memberIdKey) && (
+        (
+          isSuperAdmin() &&
+          existing().uid == incoming().uid &&
+          existsAfter(/databases/$(database)/documents/members/$(incoming().uid)) &&
+          getAfter(/databases/$(database)/documents/members/$(incoming().uid)).data.memberId == incoming().memberId &&
+          getAfter(/databases/$(database)/documents/members/$(incoming().uid)).data.email == incoming().email
+        ) ||
+        (
+          isAdmin() &&
+          existing().uid == incoming().uid &&
+          existsAfter(/databases/$(database)/documents/members/$(incoming().uid)) &&
+          !(getAfter(/databases/$(database)/documents/members/$(incoming().uid)).data.role in ['admin', 'super_admin']) &&
+          getAfter(/databases/$(database)/documents/members/$(incoming().uid)).data.memberId == incoming().memberId &&
+          getAfter(/databases/$(database)/documents/members/$(incoming().uid)).data.email == incoming().email
+        ) ||
         (
           existing().uid == request.auth.uid &&
           incoming().uid == existing().uid &&
@@ -361,7 +404,26 @@ service cloud.firestore {
           incoming().memberId == existing().memberId
         )
       );
-      allow delete: if isSuperAdmin() && isValidId(memberIdKey);
+      // Super admin can delete any non-super-admin index doc; regular admin can clean up non-admin member index docs
+      // when deleting a member or rotating their Member ID.
+      allow delete: if isSignedIn() && isValidId(memberIdKey) && (
+        (
+          isSuperAdmin() && (
+            !exists(/databases/$(database)/documents/members/$(existing().uid)) ||
+            get(/databases/$(database)/documents/members/$(existing().uid)).data.role != 'super_admin' ||
+            (
+              existsAfter(/databases/$(database)/documents/members/$(existing().uid)) &&
+              getAfter(/databases/$(database)/documents/members/$(existing().uid)).data.memberId != existing().memberId
+            )
+          )
+        ) ||
+        (
+          isAdmin() && (
+            !exists(/databases/$(database)/documents/members/$(existing().uid)) ||
+            !(get(/databases/$(database)/documents/members/$(existing().uid)).data.role in ['admin', 'super_admin'])
+          )
+        )
+      );
     }
 
     // =====================================================
@@ -371,26 +433,34 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(memberId) && (
         request.auth.uid == memberId || isAdmin()
       );
-      allow list: if isVerifiedAdminEmail() || (
-        isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      allow list: if isAdmin();
 
-      allow create: if isSignedIn() && isValidId(memberId) && isValidMember(incoming(), memberId) && (
-        isSuperAdmin() ||
-        (isAdmin() && !(incoming().role in ['admin', 'super_admin'])) ||
+      allow create: if isSignedIn() && isValidId(memberId) && isValidMember(incoming(), memberId) &&
+        existsAfter(/databases/$(database)/documents/member_id_index/$(incoming().memberId)) &&
+        getAfter(/databases/$(database)/documents/member_id_index/$(incoming().memberId)).data.uid == memberId &&
+        getAfter(/databases/$(database)/documents/member_id_index/$(incoming().memberId)).data.memberId == incoming().memberId &&
+        getAfter(/databases/$(database)/documents/member_id_index/$(incoming().memberId)).data.email == incoming().email &&
+        existsAfter(/databases/$(database)/documents/member_directory/$(memberId)) &&
+        getAfter(/databases/$(database)/documents/member_directory/$(memberId)).data.memberId == incoming().memberId &&
+        getAfter(/databases/$(database)/documents/member_directory/$(memberId)).data.status == incoming().status &&
         (
-          request.auth.uid == memberId &&
-          incoming().role == 'guest' &&
-          incoming().status == 'Pending' &&
-          (!('email' in request.auth.token) || request.auth.token.email == null || incoming().email == request.auth.token.email) &&
-          // Self-registration can never pick its own title, achievements, history or documents.
-          incoming().get('designation', 'আবেদনকারী') == 'আবেদনকারী' &&
-          incoming().get('designationEn', 'Applicant') == 'Applicant' &&
-          !('achievements' in incoming()) &&
-          !('committeeHistory' in incoming()) &&
-          !('documents' in incoming())
-        )
-      );
+          isSuperAdmin() ||
+          (isAdmin() && !(incoming().role in ['admin', 'super_admin'])) ||
+          (
+            request.auth.uid == memberId &&
+            incoming().role == 'guest' &&
+            incoming().status == 'Pending' &&
+            'email' in request.auth.token &&
+            request.auth.token.email is string &&
+            incoming().email == request.auth.token.email.lower() &&
+            // Self-registration can never pick its own title, achievements, history or documents.
+            incoming().get('designation', 'আবেদনকারী') == 'আবেদনকারী' &&
+            incoming().get('designationEn', 'Applicant') == 'Applicant' &&
+            !('achievements' in incoming()) &&
+            !('committeeHistory' in incoming()) &&
+            !('documents' in incoming())
+          )
+        );
 
       allow update: if isSignedIn() && isValidId(memberId) && isValidMember(incoming(), memberId) && (
         (
@@ -416,7 +486,7 @@ service cloud.firestore {
         )
       );
 
-      allow delete: if isValidId(memberId) && (
+      allow delete: if isSignedIn() && isValidId(memberId) && (
         (isSuperAdmin() && existing().role != 'super_admin') ||
         (isAdmin() && !(existing().role in ['admin', 'super_admin']))
       );
@@ -432,17 +502,33 @@ service cloud.firestore {
       allow list: if isActiveMember() || (
         isSignedIn() && resource.data.id == request.auth.uid
       );
-      allow create: if isSignedIn() && isValidId(memberId) && isValidDirectoryEntry(incoming(), memberId) && (
-        isAdmin() || (
-          request.auth.uid == memberId &&
-          incoming().status == 'Pending' &&
-          // A pending applicant cannot give themselves a public title.
-          incoming().get('designation', 'আবেদনকারী') == 'আবেদনকারী' &&
-          incoming().get('designationEn', 'Applicant') == 'Applicant'
-        )
-      );
+      allow create: if isSignedIn() && isValidId(memberId) && isValidDirectoryEntry(incoming(), memberId) &&
+        existsAfter(/databases/$(database)/documents/members/$(memberId)) &&
+        getAfter(/databases/$(database)/documents/members/$(memberId)).data.memberId == incoming().memberId &&
+        getAfter(/databases/$(database)/documents/members/$(memberId)).data.status == incoming().status &&
+        (
+          isSuperAdmin() ||
+          (
+            isAdmin() &&
+            !(getAfter(/databases/$(database)/documents/members/$(memberId)).data.role in ['admin', 'super_admin'])
+          ) ||
+          (
+            request.auth.uid == memberId &&
+            incoming().status == 'Pending' &&
+            // A pending applicant cannot give themselves a public title.
+            incoming().get('designation', 'আবেদনকারী') == 'আবেদনকারী' &&
+            incoming().get('designationEn', 'Applicant') == 'Applicant'
+          )
+        );
       allow update: if isSignedIn() && isValidId(memberId) && isValidDirectoryEntry(incoming(), memberId) && (
-        isAdmin() || (
+        isSuperAdmin() ||
+        (
+          isAdmin() && (
+            !exists(/databases/$(database)/documents/members/$(memberId)) ||
+            !(get(/databases/$(database)/documents/members/$(memberId)).data.role in ['admin', 'super_admin'])
+          )
+        ) ||
+        (
           request.auth.uid == memberId &&
           // Owners may only touch their own display fields; title, status and IDs stay admin-controlled.
           incoming().diff(existing()).affectedKeys().hasOnly([
@@ -452,7 +538,15 @@ service cloud.firestore {
           incoming().memberId == existing().memberId
         )
       );
-      allow delete: if isAdmin() && isValidId(memberId);
+      allow delete: if isSignedIn() && isValidId(memberId) && (
+        isSuperAdmin() ||
+        (
+          isAdmin() && (
+            !exists(/databases/$(database)/documents/members/$(memberId)) ||
+            !(get(/databases/$(database)/documents/members/$(memberId)).data.role in ['admin', 'super_admin'])
+          )
+        )
+      );
     }
 
     // =====================================================
@@ -472,16 +566,18 @@ service cloud.firestore {
       allow get: if isValidId(eventId);
       allow list: if true;
       allow create: if isSecretary() && isValidId(eventId) && isValidEvent(incoming(), eventId);
-      // A member can only change participantsCount by exactly one, in the same batch as
+      // A member can only change participantsCount by exactly one, in the same transaction/batch as
       // creating (count + 1) or deleting (count - 1) their own RSVP document.
       allow update: if isValidId(eventId) && isValidEvent(incoming(), eventId) && (
         isSecretary() || (
           isActiveMember() &&
           incoming().diff(existing()).affectedKeys().hasOnly(['participantsCount']) &&
+          incoming().participantsCount is int &&
           (
             (
+              existing().status in ['upcoming', 'ongoing'] &&
               incoming().participantsCount == existing().participantsCount + 1 &&
-              incoming().participantsCount <= incoming().get('maxParticipants', 100000) &&
+              incoming().participantsCount <= existing().get('maxParticipants', 100000) &&
               !exists(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid)) &&
               existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid))
             ) ||
@@ -507,17 +603,21 @@ service cloud.firestore {
           request.auth.uid == userId || isSecretary()
         );
         allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
-        // Creating an RSVP must come with the matching participantsCount + 1 in the same batch.
+        // Creating an RSVP requires an active upcoming/ongoing event under capacity and count + 1 atomically.
         allow create: if isActiveMember() && isValidId(eventId) && isValidId(userId) &&
           request.auth.uid == userId &&
           isValidEventRsvp(incoming(), eventId, userId) &&
           exists(/databases/$(database)/documents/events/$(eventId)) &&
+          get(/databases/$(database)/documents/events/$(eventId)).data.status in ['upcoming', 'ongoing'] &&
           getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantsCount ==
-            get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount + 1;
-        // Deleting your own RSVP must come with the matching participantsCount - 1 in the same batch.
+            get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount + 1 &&
+          getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantsCount <=
+            get(/databases/$(database)/documents/events/$(eventId)).data.get('maxParticipants', 100000);
+        // Deleting your own RSVP must come with the matching participantsCount - 1 atomically.
         allow delete: if isSignedIn() && isValidId(eventId) && isValidId(userId) && (
           isSecretary() || (
             request.auth.uid == userId &&
+            exists(/databases/$(database)/documents/events/$(eventId)) &&
             (
               (
                 get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount > 0 &&

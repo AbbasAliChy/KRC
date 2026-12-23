@@ -98,7 +98,7 @@ export const MembersPage: React.FC<MembersPageProps> = ({
       member.fullName.toLowerCase().includes(query) ||
       member.fullNameEn.toLowerCase().includes(query) ||
       member.memberId.toLowerCase().includes(query) ||
-      member.mobile.includes(query);
+      (member.mobile || '').includes(query);
 
     // Tab status filter
     if (!matchesSearch) return false;

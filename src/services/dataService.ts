@@ -47,6 +47,7 @@ import {
   query,
   where,
   writeBatch,
+  runTransaction,
 } from 'firebase/firestore';
 
 export const STORAGE_KEYS = {
@@ -106,15 +107,19 @@ export function normalizeMemberId(rawId: string): string {
     .replace(/[^A-Z0-9_-]/g, '');
 }
 
+export function isCanonicalMemberId(id: string): boolean {
+  return /^[A-Z0-9_-]{3,30}$/.test(id);
+}
+
 function generateCandidateMemberId(): string {
   const yearShort = String(new Date().getFullYear()).slice(-2);
   let randomNum = 0;
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     const arr = new Uint32Array(1);
     crypto.getRandomValues(arr);
-    randomNum = 1000 + (arr[0] % 9000);
+    randomNum = 100000 + (arr[0] % 900000);
   } else {
-    randomNum = 1000 + Math.floor(Math.random() * 9000);
+    randomNum = 100000 + Math.floor(Math.random() * 900000);
   }
   return `KRC-${yearShort}-${randomNum}`;
 }
@@ -135,9 +140,10 @@ function cleanForFirestore<T extends Record<string, unknown>>(obj: T): T {
 }
 
 function toDirectoryEntry(member: UserProfile) {
+  const canonicalId = normalizeMemberId(member.memberId || '') || 'KRC-001';
   return cleanForFirestore({
     id: member.id,
-    memberId: clampStr(member.memberId, 30) || 'KRC-001',
+    memberId: canonicalId.slice(0, 30),
     fullName: clampStr(member.fullName, 100) || 'Member',
     fullNameEn: clampStr(member.fullNameEn || member.fullName, 100) || 'Member',
     status: member.status,
@@ -193,18 +199,8 @@ function isMeetingVisibleToActor(
 }
 
 class DataService {
-  private lastDatabaseError: string | null = null;
-
   async getDiagnosticStatus(): Promise<DetailedDiagnosticResult> {
     return await diagnoseFirebaseConnection();
-  }
-
-  getLastDatabaseError(): string | null {
-    return this.lastDatabaseError;
-  }
-
-  clearLastDatabaseError(): void {
-    this.lastDatabaseError = null;
   }
 
   // ==========================================
@@ -213,85 +209,83 @@ class DataService {
   private isPermissionDeniedError(err: unknown): boolean {
     if (!err || typeof err !== 'object') {
       const text = String(err || '').toLowerCase();
-      return text.includes('permission-denied') || text.includes('insufficient permissions');
+      return (
+        text.includes('permission-denied') ||
+        text.includes('insufficient permissions') ||
+        text.includes('already-exists')
+      );
     }
     const code = 'code' in err ? String((err as { code?: unknown }).code || '').toLowerCase() : '';
     const message = 'message' in err ? String((err as { message?: unknown }).message || '').toLowerCase() : '';
     return (
       code.includes('permission-denied') ||
+      code.includes('already-exists') ||
       message.includes('permission-denied') ||
-      message.includes('insufficient permissions')
+      message.includes('insufficient permissions') ||
+      message.includes('already-exists')
     );
+  }
+
+  validateProposedMemberId(proposedId: string): string {
+    const normalized = normalizeMemberId(proposedId);
+    if (!isCanonicalMemberId(normalized)) {
+      throw new Error(
+        'সদস্য আইডি ফরম্যাট সঠিক নয়। কমপক্ষে ৩ অক্ষরের ইংরেজি অক্ষর, সংখ্যা, আন্ডারস্কোর বা হাইফেন ব্যবহার করুন।'
+      );
+    }
+    return normalized;
   }
 
   async ensureMemberIdIndex(member: UserProfile): Promise<void> {
     if (!auth.currentUser || auth.currentUser.uid !== member.id) return;
     if (!member.memberId || !member.email) return;
     const normalized = normalizeMemberId(member.memberId);
-    if (!normalized) return;
+    if (!isCanonicalMemberId(normalized)) return;
 
+    const normalizedEmail = member.email.trim().toLowerCase().slice(0, 120);
     try {
       const ref = doc(db, 'member_id_index', normalized);
       const snap = await getDoc(ref);
       if (!snap.exists()) {
         await setDoc(ref, {
-          memberId: member.memberId.trim().slice(0, 30),
-          email: member.email.trim().toLowerCase().slice(0, 120),
+          memberId: normalized,
+          email: normalizedEmail,
           uid: member.id,
           updatedAt: new Date().toISOString().slice(0, 50),
         });
       }
     } catch (e) {
-      console.warn('Could not sync member_id_index:', e);
+      // Non-owners cannot read existing index docs; avoid failing session load on benign mismatch checks
+      if (!this.isPermissionDeniedError(e)) {
+        console.warn('Could not sync member_id_index:', e);
+      }
     }
   }
 
   async allocateUniqueMemberId(uid: string, proposedId?: string): Promise<string> {
     if (proposedId && proposedId.trim()) {
-      const cleanProposed = proposedId.trim().slice(0, 30);
-      const normalized = normalizeMemberId(cleanProposed);
-      if (!normalized) {
-        throw new Error('সদস্য আইডি ফরম্যাট সঠিক নয়। শুধুমাত্র ইংরেজি অক্ষর, সংখ্যা ও হাইফেন ব্যবহার করুন।');
-      }
-
-      try {
-        const snap = await getDoc(doc(db, 'member_id_index', normalized));
-        if (snap.exists()) {
-          const data = snap.data() as { uid?: string };
-          if (data.uid && data.uid !== uid) {
+      const normalized = this.validateProposedMemberId(proposedId);
+      // Only probe index if authenticated; unauthenticated probing is disabled by security rules.
+      if (auth.currentUser) {
+        try {
+          const snap = await getDoc(doc(db, 'member_id_index', normalized));
+          if (snap.exists()) {
+            const data = snap.data() as { uid?: string };
+            if (data.uid && data.uid !== uid) {
+              throw new Error('এই সদস্য আইডিটি ইতিমধ্যে অন্য সদস্য ব্যবহার করছেন। অনুগ্রহ করে ভিন্ন আইডি দিন।');
+            }
+          }
+        } catch (err) {
+          if (this.isPermissionDeniedError(err)) {
             throw new Error('এই সদস্য আইডিটি ইতিমধ্যে অন্য সদস্য ব্যবহার করছেন। অনুগ্রহ করে ভিন্ন আইডি দিন।');
           }
+          throw err;
         }
-      } catch (err) {
-        // Under hardened rules, reading an existing index doc owned by another user throws permission-denied.
-        if (this.isPermissionDeniedError(err)) {
-          throw new Error('এই সদস্য আইডিটি ইতিমধ্যে অন্য সদস্য ব্যবহার করছেন। অনুগ্রহ করে ভিন্ন আইডি দিন।');
-        }
-        throw err;
       }
-      return cleanProposed;
+      return normalized;
     }
 
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const candidate = generateCandidateMemberId();
-      const normalized = normalizeMemberId(candidate);
-      try {
-        const snap = await getDoc(doc(db, 'member_id_index', normalized));
-        if (!snap.exists()) {
-          return candidate;
-        }
-      } catch (err) {
-        // permission-denied means this candidate ID already exists under another member; retry with a new ID.
-        if (this.isPermissionDeniedError(err)) {
-          continue;
-        }
-        // Fallback check if offline/transient lookup error; still prefer random non-colliding ID
-        console.warn('Member ID uniqueness probe warning:', err);
-        return candidate;
-      }
-    }
-
-    return `KRC-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+    return generateCandidateMemberId();
   }
 
   // ==========================================
@@ -463,9 +457,11 @@ class DataService {
 
     const normId = normalizeMemberId(updatedMember.memberId);
     if (normId && updatedMember.email) {
+      updatedMember.memberId = normId;
+      updatedMember.email = updatedMember.email.trim().toLowerCase().slice(0, 120);
       batch.set(doc(db, 'member_id_index', normId), {
-        memberId: updatedMember.memberId,
-        email: updatedMember.email.trim().toLowerCase(),
+        memberId: normId,
+        email: updatedMember.email,
         uid: updatedMember.id,
         updatedAt: new Date().toISOString().slice(0, 50),
       });
@@ -625,32 +621,64 @@ class DataService {
       }
     }
 
+    const cleanUpdates = cleanForFirestore(updated as unknown as Record<string, unknown>) as Partial<UserProfile>;
+    const nextMemberId =
+      isAdminActor && cleanUpdates.memberId
+        ? this.validateProposedMemberId(cleanUpdates.memberId)
+        : normalizeMemberId(target.memberId);
+    const nextEmail = (
+      isAdminActor && cleanUpdates.email
+        ? clampStr(cleanUpdates.email, 120) || target.email
+        : target.email
+    ).trim().toLowerCase();
+
     const sanitizedUpdate: Partial<UserProfile> = {
-      ...updated,
-      fullName: updated.fullName !== undefined ? clampStr(updated.fullName, 100) : target.fullName,
-      fullNameEn: updated.fullNameEn !== undefined ? clampStr(updated.fullNameEn, 100) : target.fullNameEn,
-      mobile: updated.mobile !== undefined ? clampStr(updated.mobile, 25) : target.mobile,
-      address: updated.address !== undefined ? clampStr(updated.address, 250) : target.address,
-      addressEn: updated.addressEn !== undefined ? clampStr(updated.addressEn, 250) : target.addressEn,
-      occupation: updated.occupation !== undefined ? clampStr(updated.occupation, 100) : target.occupation,
-      occupationEn: updated.occupationEn !== undefined ? clampStr(updated.occupationEn, 100) : target.occupationEn,
+      ...cleanUpdates,
+      id: target.id,
+      memberId: nextMemberId,
+      fullName: cleanUpdates.fullName !== undefined ? clampStr(cleanUpdates.fullName, 100) : target.fullName,
+      fullNameEn: cleanUpdates.fullNameEn !== undefined ? clampStr(cleanUpdates.fullNameEn, 100) : target.fullNameEn,
+      mobile: cleanUpdates.mobile !== undefined ? clampStr(cleanUpdates.mobile, 25) : target.mobile,
+      address: cleanUpdates.address !== undefined ? clampStr(cleanUpdates.address, 250) : target.address,
+      addressEn: cleanUpdates.addressEn !== undefined ? clampStr(cleanUpdates.addressEn, 250) : target.addressEn,
+      occupation: cleanUpdates.occupation !== undefined ? clampStr(cleanUpdates.occupation, 100) : target.occupation,
+      occupationEn: cleanUpdates.occupationEn !== undefined ? clampStr(cleanUpdates.occupationEn, 100) : target.occupationEn,
       avatarUrl:
-        updated.avatarUrl !== undefined
-          ? sanitizeUrlOrFallback(updated.avatarUrl, '')
+        cleanUpdates.avatarUrl !== undefined
+          ? sanitizeUrlOrFallback(cleanUpdates.avatarUrl, '')
           : target.avatarUrl,
-      email: isAdminActor && updated.email ? clampStr(updated.email, 120) : target.email,
+      email: nextEmail,
     };
 
     const merged: UserProfile = { ...target, ...sanitizedUpdate };
+    const oldNormId = normalizeMemberId(target.memberId);
+    const indexChanged =
+      isAdminActor &&
+      (nextMemberId !== oldNormId || nextEmail !== (target.email || '').trim().toLowerCase());
 
     const batch = writeBatch(db);
     batch.set(doc(db, 'members', updated.id), cleanForFirestore(merged as unknown as Record<string, unknown>));
     batch.set(doc(db, 'member_directory', updated.id), toDirectoryEntry(merged));
 
+    if (indexChanged && isCanonicalMemberId(nextMemberId) && nextEmail) {
+      batch.set(doc(db, 'member_id_index', nextMemberId), {
+        memberId: nextMemberId,
+        email: nextEmail,
+        uid: merged.id,
+        updatedAt: new Date().toISOString().slice(0, 50),
+      });
+      if (oldNormId && oldNormId !== nextMemberId) {
+        batch.delete(doc(db, 'member_id_index', oldNormId));
+      }
+    }
+
     const path = `members/${updated.id}`;
     try {
       await batch.commit();
     } catch (err) {
+      if (indexChanged && this.isPermissionDeniedError(err)) {
+        throw new Error('এই সদস্য আইডিটি ইতিমধ্যে অন্য সদস্য ব্যবহার করছেন বা পরিবর্তনের অনুমতি নেই।');
+      }
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
 
@@ -662,6 +690,54 @@ class DataService {
     saveToStorage(STORAGE_KEYS.MEMBERS, members);
 
     return merged;
+  }
+
+  async deleteMember(id: string, actorRole?: UserRole, actorId?: string): Promise<void> {
+    if (!actorRole || !['admin', 'super_admin'].includes(actorRole)) {
+      throw new Error('অননুমোদিত অ্যাক্সেস: কেবলমাত্র অ্যাডমিন বা সুপার অ্যাডমিন সদস্য মুছে ফেলতে পারেন।');
+    }
+
+    if (actorId && actorId === id) {
+      throw new Error('নিরাপত্তা নিয়ম লঙ্ঘন: নিজের অ্যাকাউন্ট এখান থেকে মুছে ফেলা যাবে না।');
+    }
+
+    const members = this.getMembersSync();
+    const target = members.find(m => m.id === id) || (await this.fetchMemberFromCloud(id));
+    if (!target) {
+      throw new Error('সদস্য পাওয়া যায়নি।');
+    }
+
+    if (target.role === 'super_admin') {
+      throw new Error('সুরক্ষিত অ্যাকাউন্ট: সুপার অ্যাডমিন অ্যাকাউন্ট মুছে ফেলা যাবে না।');
+    }
+
+    if (target.role === 'admin' && actorRole !== 'super_admin') {
+      throw new Error('নিরাপত্তা নিয়ম লঙ্ঘন: কেবলমাত্র সুপার অ্যাডমিন কোনো অ্যাডমিন অ্যাকাউন্ট মুছে ফেলতে পারেন।');
+    }
+
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'members', id));
+    batch.delete(doc(db, 'member_directory', id));
+
+    const normId = normalizeMemberId(target.memberId);
+    if (isCanonicalMemberId(normId)) {
+      batch.delete(doc(db, 'member_id_index', normId));
+    }
+
+    if (target.role === 'admin') {
+      batch.delete(doc(db, 'admins', id));
+    }
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `members/${id}`);
+    }
+
+    saveToStorage(
+      STORAGE_KEYS.MEMBERS,
+      members.filter(m => m.id !== id)
+    );
   }
 
   async registerMember(data: {
@@ -682,51 +758,83 @@ class DataService {
     }
 
     const uid = data.id || auth.currentUser.uid;
-    const members = this.getMembersSync();
-    const memberId = await this.allocateUniqueMemberId(uid, data.proposedMemberId);
-    const isMaster = Boolean(data.isVerifiedMasterAdmin);
-
-    const normalizedEmail = clampStr(data.email, 120)?.toLowerCase() || '';
-
-    const newMember: UserProfile = {
-      id: uid,
-      memberId,
-      fullName: clampStr(data.fullName, 100) || 'সদস্য',
-      fullNameEn: clampStr(data.fullNameEn || data.fullName, 100) || 'Member',
-      mobile: clampStr(data.mobile, 25) || '',
-      email: normalizedEmail,
-      address: clampStr(data.address, 250) || '',
-      addressEn: clampStr(data.addressEn || data.address, 250) || '',
-      dateOfBirth: clampStr(data.dateOfBirth, 30) || undefined,
-      role: isMaster ? 'super_admin' : 'guest',
-      status: isMaster ? 'Active' : 'Pending',
-      avatarUrl: sanitizeUrlOrFallback(data.avatarUrl, ''),
-      joinedDate: '২০২৬',
-      joinedDateEn: '2026',
-      designation: isMaster ? 'সিস্টেম ডেভেলপার ও সুপার অ্যাডমিন' : 'আবেদনকারী',
-      designationEn: isMaster ? 'System Developer & Super Admin' : 'Applicant',
-      stats: { meetingsAttended: 0, activitiesCount: 0, feePayments: '০/১২' },
-    };
-
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'members', newMember.id), cleanForFirestore(newMember as unknown as Record<string, unknown>));
-    batch.set(doc(db, 'member_directory', newMember.id), toDirectoryEntry(newMember));
-
-    const normId = normalizeMemberId(memberId);
-    if (normId && normalizedEmail) {
-      batch.set(doc(db, 'member_id_index', normId), {
-        memberId,
-        email: normalizedEmail,
-        uid: newMember.id,
-        updatedAt: new Date().toISOString().slice(0, 50),
-      });
+    if (uid !== auth.currentUser.uid) {
+      throw new Error('নিরাপত্তা নিয়ম লঙ্ঘন: অন্য ব্যবহারকারীর নামে নিবন্ধন করা যাবে না।');
     }
 
-    const path = `members/${newMember.id}`;
-    try {
-      await batch.commit();
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+    const members = this.getMembersSync();
+    const isMaster = Boolean(data.isVerifiedMasterAdmin);
+    const hasProposedId = Boolean(data.proposedMemberId && data.proposedMemberId.trim());
+    const normalizedEmail = (clampStr(data.email, 120) || '').toLowerCase();
+
+    if (!normalizedEmail) {
+      throw new Error('নিবন্ধনের জন্য বৈধ ইমেইল ঠিকানা আবশ্যক।');
+    }
+
+    const maxAttempts = hasProposedId ? 1 : 5;
+    let lastError: unknown = null;
+    let newMember: UserProfile | null = null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const candidateId = hasProposedId
+        ? this.validateProposedMemberId(data.proposedMemberId!)
+        : generateCandidateMemberId();
+
+      const memberRecord: UserProfile = {
+        id: uid,
+        memberId: candidateId,
+        fullName: clampStr(data.fullName, 100) || 'সদস্য',
+        fullNameEn: clampStr(data.fullNameEn || data.fullName, 100) || 'Member',
+        mobile: clampStr(data.mobile, 25) || '',
+        email: normalizedEmail,
+        address: clampStr(data.address, 250) || '',
+        addressEn: clampStr(data.addressEn || data.address, 250) || '',
+        dateOfBirth: clampStr(data.dateOfBirth, 30) || undefined,
+        role: isMaster ? 'super_admin' : 'guest',
+        status: isMaster ? 'Active' : 'Pending',
+        avatarUrl: sanitizeUrlOrFallback(data.avatarUrl, ''),
+        joinedDate: '২০২৬',
+        joinedDateEn: '2026',
+        designation: isMaster ? 'সিস্টেম ডেভেলপার ও সুপার অ্যাডমিন' : 'আবেদনকারী',
+        designationEn: isMaster ? 'System Developer & Super Admin' : 'Applicant',
+        stats: { meetingsAttended: 0, activitiesCount: 0, feePayments: '০/১২' },
+      };
+
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'members', memberRecord.id),
+        cleanForFirestore(memberRecord as unknown as Record<string, unknown>)
+      );
+      batch.set(doc(db, 'member_directory', memberRecord.id), toDirectoryEntry(memberRecord));
+      batch.set(doc(db, 'member_id_index', candidateId), {
+        memberId: candidateId,
+        email: normalizedEmail,
+        uid: memberRecord.id,
+        updatedAt: new Date().toISOString().slice(0, 50),
+      });
+
+      try {
+        await batch.commit();
+        newMember = memberRecord;
+        break;
+      } catch (err) {
+        lastError = err;
+        if (this.isPermissionDeniedError(err)) {
+          if (hasProposedId) {
+            throw new Error('এই সদস্য আইডিটি ইতিমধ্যে অন্য সদস্য ব্যবহার করছেন। অনুগ্রহ করে ভিন্ন আইডি দিন।');
+          }
+          // Auto-generated ID collision: retry with a new random ID
+          continue;
+        }
+        handleFirestoreError(err, OperationType.CREATE, `members/${uid}`);
+      }
+    }
+
+    if (!newMember) {
+      if (this.isPermissionDeniedError(lastError)) {
+        throw new Error('একটি স্বতন্ত্র সদস্য আইডি বরাদ্দ করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
+      }
+      handleFirestoreError(lastError, OperationType.CREATE, `members/${uid}`);
     }
 
     const filtered = members.filter(m => m.id !== uid);
@@ -737,7 +845,7 @@ class DataService {
       this.addNotification({
         title: 'নতুন সদস্য আবেদন জমা হয়েছে',
         titleEn: 'New Member Registration Submitted',
-        message: `${newMember.fullName} (${memberId}) সদস্যপদের জন্য আবেদন করেছেন।`,
+        message: `${newMember.fullName} (${newMember.memberId}) সদস্যপদের জন্য আবেদন করেছেন।`,
         messageEn: `${newMember.fullNameEn} applied for membership.`,
         type: 'warning',
         linkScreen: 'admin',
@@ -928,45 +1036,79 @@ class DataService {
       throw new Error('সদস্যপদ অনুমোদিত হলে ইভেন্টে অংশগ্রহণ নিশ্চিত করতে পারবেন।');
     }
 
-    const events = this.getEvents();
-    const index = events.findIndex(e => e.id === eventId);
-    if (index === -1) {
-      throw new Error('ইভেন্ট পাওয়া যায়নি।');
-    }
-
     const rsvpRef = doc(db, 'events', eventId, 'rsvps', userId);
     const eventRef = doc(db, 'events', eventId);
 
-    const existingRsvp = await getDoc(rsvpRef);
-    const willRegister = !existingRsvp.exists();
-    const nextCount = Math.max(0, (events[index].participantsCount || 0) + (willRegister ? 1 : -1));
-
-    const batch = writeBatch(db);
-    if (willRegister) {
-      batch.set(rsvpRef, {
-        uid: userId,
-        eventId,
-        memberName: clampStr(memberName || 'সদস্য', 100) || 'সদস্য',
-        createdAt: new Date().toISOString().slice(0, 50),
-      });
-    } else {
-      batch.delete(rsvpRef);
-    }
-    batch.update(eventRef, { participantsCount: nextCount });
-
+    let updatedEventData: ClubEvent;
     try {
-      await batch.commit();
+      updatedEventData = await runTransaction(db, async (tx) => {
+        const eventSnap = await tx.get(eventRef);
+        if (!eventSnap.exists()) {
+          throw new Error('ইভেন্ট পাওয়া যায়নি।');
+        }
+
+        const liveEvent = eventSnap.data() as ClubEvent;
+        const rsvpSnap = await tx.get(rsvpRef);
+        const willRegister = !rsvpSnap.exists();
+        const liveCount = Math.max(0, Math.floor(Number(liveEvent.participantsCount) || 0));
+
+        if (willRegister) {
+          if (liveEvent.status !== 'upcoming' && liveEvent.status !== 'ongoing') {
+            throw new Error('এই ইভেন্টে নিবন্ধন বন্ধ রয়েছে।');
+          }
+          if (
+            typeof liveEvent.maxParticipants === 'number' &&
+            liveEvent.maxParticipants > 0 &&
+            liveCount >= liveEvent.maxParticipants
+          ) {
+            throw new Error('দুঃখিত, এই ইভেন্টের আসন সংখ্যা পূর্ণ হয়ে গেছে।');
+          }
+
+          const nextCount = liveCount + 1;
+          tx.set(rsvpRef, {
+            uid: userId,
+            eventId,
+            memberName: clampStr(memberName || 'সদস্য', 100) || 'সদস্য',
+            createdAt: new Date().toISOString().slice(0, 50),
+          });
+          tx.update(eventRef, { participantsCount: nextCount });
+          return {
+            ...liveEvent,
+            id: liveEvent.id || eventId,
+            isUserRegistered: true,
+            participantsCount: nextCount,
+          };
+        }
+
+        const nextCount = liveCount > 0 ? liveCount - 1 : 0;
+        tx.delete(rsvpRef);
+        tx.update(eventRef, { participantsCount: nextCount });
+        return {
+          ...liveEvent,
+          id: liveEvent.id || eventId,
+          isUserRegistered: false,
+          participantsCount: nextCount,
+        };
+      });
     } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes('ইভেন্ট') || err.message.includes('আসন সংখ্যা'))
+      ) {
+        throw err;
+      }
       handleFirestoreError(err, OperationType.UPDATE, `events/${eventId}/rsvps/${userId}`);
     }
 
-    events[index] = {
-      ...events[index],
-      isUserRegistered: willRegister,
-      participantsCount: nextCount,
-    };
+    const events = this.getEvents();
+    const index = events.findIndex(e => e.id === eventId);
+    if (index !== -1) {
+      events[index] = updatedEventData;
+    } else {
+      events.unshift(updatedEventData);
+    }
     saveToStorage(STORAGE_KEYS.EVENTS, events);
-    return events[index];
+    return updatedEventData;
   }
 
   async createEvent(

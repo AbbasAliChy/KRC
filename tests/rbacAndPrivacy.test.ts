@@ -77,6 +77,32 @@ vi.mock('firebase/firestore', () => ({
     },
     commit: async () => undefined,
   })),
+  runTransaction: vi.fn(async (_db: unknown, updateFn: (tx: unknown) => Promise<unknown>) => {
+    // Serialize read-modify-write against live mockState to emulate Firestore transaction conflict retries
+    const pending = new Map<string, Record<string, unknown> | null>();
+    const tx = {
+      get: async (ref: { path: string }) => {
+        const data = mockState.docs.get(ref.path);
+        return { exists: () => Boolean(data), data: () => (data ? { ...data } : undefined) };
+      },
+      set: (ref: { path: string }, data: Record<string, unknown>) => {
+        pending.set(ref.path, data);
+      },
+      update: (ref: { path: string }, partial: Record<string, unknown>) => {
+        const prev = mockState.docs.get(ref.path) || {};
+        pending.set(ref.path, { ...prev, ...partial });
+      },
+      delete: (ref: { path: string }) => {
+        pending.set(ref.path, null);
+      },
+    };
+    const result = await updateFn(tx);
+    for (const [k, v] of pending.entries()) {
+      if (v === null) mockState.docs.delete(k);
+      else mockState.docs.set(k, v);
+    }
+    return result;
+  }),
 }));
 
 import { dataService, STORAGE_KEYS } from '../src/services/dataService';
@@ -304,6 +330,63 @@ describe('RBAC Admin Separation, Donor Consent Privacy, Meetings/Albums Privacy 
     // Secretary/Admin: all meetings & all albums
     expect((await dataService.fetchMeetings('secretary', 'Active')).map(m => m.id)).toEqual(['mt-1', 'mt-2']);
     expect((await dataService.fetchAlbums('secretary', 'Active')).map(a => a.id)).toEqual(['alb-1', 'alb-2', 'alb-3']);
+  });
+
+  it('uses live transactional state for concurrent event RSVPs, capacity limits, closed events, and cancellations', async () => {
+    const openEvent = {
+      id: 'ev-1',
+      title: 'বার্ষিক সভা',
+      titleEn: 'Annual Event',
+      description: 'desc',
+      descriptionEn: 'desc',
+      date: '2026-06-01',
+      dateEn: '2026-06-01',
+      time: '10:00',
+      timeEn: '10:00',
+      location: 'কাঞ্চনা',
+      locationEn: 'Kanchana',
+      organizer: 'KRC',
+      organizerEn: 'KRC',
+      coverImage: '',
+      status: 'upcoming',
+      maxParticipants: 2,
+      participantsCount: 0,
+    };
+    const closedEvent = { ...openEvent, id: 'ev-closed', status: 'completed', participantsCount: 5 };
+
+    mockState.docs.set('events/ev-1', { ...openEvent });
+    mockState.docs.set('events/ev-closed', { ...closedEvent });
+    // Seed STALE local cache showing wrong count (99) — transaction must ignore it and use live server count (0)
+    localStorage.setItem(STORAGE_KEYS.EVENTS, JSON.stringify([{ ...openEvent, participantsCount: 99 }]));
+
+    mockState.currentUser = { uid: 'uid-m1', email: 'm1@example.com', emailVerified: true };
+    const r1 = await dataService.toggleEventRSVP('ev-1', 'uid-m1', 'Member 1', 'Active', 'member');
+    expect(r1.participantsCount).toBe(1);
+    expect(r1.isUserRegistered).toBe(true);
+
+    mockState.currentUser = { uid: 'uid-m2', email: 'm2@example.com', emailVerified: true };
+    const r2 = await dataService.toggleEventRSVP('ev-1', 'uid-m2', 'Member 2', 'Active', 'member');
+    expect(r2.participantsCount).toBe(2);
+    expect(r2.isUserRegistered).toBe(true);
+
+    // Third member hits capacity limit atomically
+    mockState.currentUser = { uid: 'uid-m3', email: 'm3@example.com', emailVerified: true };
+    await expect(
+      dataService.toggleEventRSVP('ev-1', 'uid-m3', 'Member 3', 'Active', 'member')
+    ).rejects.toThrow('আসন সংখ্যা পূর্ণ');
+
+    // Closed event rejects new RSVPs
+    await expect(
+      dataService.toggleEventRSVP('ev-closed', 'uid-m3', 'Member 3', 'Active', 'member')
+    ).rejects.toThrow('নিবন্ধন বন্ধ');
+
+    // Member 2 cancels RSVP -> live count drops cleanly back to 1
+    mockState.currentUser = { uid: 'uid-m2', email: 'm2@example.com', emailVerified: true };
+    const c2 = await dataService.toggleEventRSVP('ev-1', 'uid-m2', 'Member 2', 'Active', 'member');
+    expect(c2.participantsCount).toBe(1);
+    expect(c2.isUserRegistered).toBe(false);
+    expect(mockState.docs.get('events/ev-1/rsvps/uid-m2')).toBeUndefined();
+    expect(mockState.docs.get('events/ev-1')?.participantsCount).toBe(1);
   });
 
   it('ships clean Registration Form defaults without wrong address, hardcoded DOB, or stock avatar URL', () => {

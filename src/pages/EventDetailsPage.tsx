@@ -7,17 +7,17 @@ import {
   Calendar,
   Clock,
   MapPin,
-  Users,
   Share2,
   CheckCircle2,
   Check,
   Building,
+  Loader2,
 } from 'lucide-react';
 
 interface EventDetailsPageProps {
   event: ClubEvent;
   onBack: () => void;
-  onToggleRSVP: (eventId: string) => void;
+  onToggleRSVP: (eventId: string) => Promise<void> | void;
 }
 
 export const EventDetailsPage: React.FC<EventDetailsPageProps> = ({
@@ -28,6 +28,25 @@ export const EventDetailsPage: React.FC<EventDetailsPageProps> = ({
   const { language } = useLanguage();
   const isBn = language === 'bn';
   const [copied, setCopied] = useState(false);
+  const [isRsvpSubmitting, setIsRsvpSubmitting] = useState(false);
+
+  const isEventClosed = event.status === 'completed' || event.status === 'cancelled';
+  const isEventFull =
+    !event.isUserRegistered &&
+    typeof event.maxParticipants === 'number' &&
+    event.maxParticipants > 0 &&
+    event.participantsCount >= event.maxParticipants;
+  const isRsvpDisabled = isRsvpSubmitting || (!event.isUserRegistered && (isEventClosed || isEventFull));
+
+  const handleRsvpClick = async () => {
+    if (isRsvpDisabled) return;
+    setIsRsvpSubmitting(true);
+    try {
+      await onToggleRSVP(event.id);
+    } finally {
+      setIsRsvpSubmitting(false);
+    }
+  };
 
   const handleShare = () => {
     if (navigator.share) {
@@ -173,20 +192,34 @@ export const EventDetailsPage: React.FC<EventDetailsPageProps> = ({
         </div>
       )}
 
-      {/* Sticky Bottom RSVP Action Bar (Matches Prototype Screen 10) */}
-      <div className="fixed bottom-16 left-0 right-0 p-3 bg-white/95 backdrop-blur-md border-t border-slate-200 max-w-md mx-auto z-30 flex items-center gap-3">
+      {/* Sticky Bottom RSVP Action Bar */}
+      <div className="fixed bottom-16 left-0 right-0 p-3 bg-white/95 backdrop-blur-md border-t border-slate-200 max-w-5xl mx-auto z-30 flex items-center gap-3">
         <button
-          onClick={() => onToggleRSVP(event.id)}
-          className={`flex-1 py-3 px-4 rounded-xl font-black text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer ${
-            event.isUserRegistered
-              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-              : 'bg-blue-800 hover:bg-blue-900 text-white'
+          type="button"
+          onClick={handleRsvpClick}
+          disabled={isRsvpDisabled}
+          className={`flex-1 py-3 px-4 rounded-xl font-black text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-2 ${
+            isRsvpDisabled
+              ? 'bg-slate-300 text-slate-600 cursor-not-allowed'
+              : event.isUserRegistered
+              ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+              : 'bg-blue-800 hover:bg-blue-900 text-white cursor-pointer'
           }`}
         >
-          <CheckCircle2 className="w-4 h-4" />
+          {isRsvpSubmitting ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4" />
+          )}
           <span>
-            {event.isUserRegistered
+            {isRsvpSubmitting
+              ? (isBn ? 'আপডেট হচ্ছে...' : 'Updating...')
+              : event.isUserRegistered
               ? (isBn ? '✓ আপনি নিবন্ধিত আছেন (নিবন্ধন বাতিল করুন)' : '✓ Registered (Cancel RSVP)')
+              : isEventClosed
+              ? (isBn ? 'নিবন্ধন বন্ধ রয়েছে' : 'Registration Closed')
+              : isEventFull
+              ? (isBn ? 'আসন সংখ্যা পূর্ণ' : 'Event Full')
               : (isBn ? 'আমি অংশগ্রহণ করব (RSVP Now)' : 'RSVP Now')}
           </span>
         </button>

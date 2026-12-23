@@ -14,10 +14,10 @@
     },
     "MemberIdIndex": {
       "title": "MemberIdIndex",
-      "description": "Cross-device Member ID uniqueness & email resolution index",
+      "description": "Private, atomically synced canonical Member ID uniqueness index (owner & admin read only; no enumeration)",
       "type": "object",
       "properties": {
-        "memberId": { "type": "string", "maxLength": 30 },
+        "memberId": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[A-Z0-9_\\-]+$" },
         "email": { "type": "string", "maxLength": 120 },
         "uid": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "maxLength": 50 }

@@ -11,13 +11,7 @@ import {
   Edit3,
   Phone,
   Mail,
-  MapPin,
-  Calendar,
-  CreditCard,
-  Briefcase,
   Award,
-  FileText,
-  Activity,
   ShieldCheck,
   CheckCircle2,
 } from 'lucide-react';
@@ -41,9 +35,9 @@ export const MemberProfilePage: React.FC<MemberProfilePageProps> = ({
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 
   const canEdit =
-    currentUser?.id === member.id || hasPermission(['super_admin', 'admin', 'secretary']);
+    currentUser?.id === member.id || hasPermission(['super_admin', 'admin']);
   const canViewPrivate =
-    currentUser?.id === member.id || hasPermission(['super_admin', 'admin', 'secretary']);
+    currentUser?.id === member.id || hasPermission(['super_admin', 'admin']);
 
   return (
     <div className="space-y-4 pb-20 px-3 sm:px-0 animate-in fade-in duration-150">

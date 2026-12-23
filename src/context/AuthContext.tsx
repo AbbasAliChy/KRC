@@ -22,6 +22,7 @@ interface AuthContextType {
   isSuperAdmin: boolean;
   isPendingApproval: boolean;
   isAuthLoading: boolean;
+  authError: string | null;
   firebaseUser: FirebaseUser | null;
   login: (identifier: string, password?: string) => Promise<{ success: boolean; error?: string }>;
   loginWithGoogle: () => Promise<{ success: boolean; error?: string; isPending?: boolean }>;
@@ -52,6 +53,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
+  const [authError, setAuthError] = useState<string | null>(null);
   const emailSignupInProgressRef = useRef<boolean>(false);
 
   // Listen strictly to Firebase Auth state for real session management
@@ -65,14 +67,19 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           fbUser.emailVerified === true;
 
         try {
-          if (isMasterAdmin) {
-            await ensureAdminRecord(fbUser.uid, fbUser.email, 'super_admin');
-          }
+          setAuthError(null);
+          const adminReady = isMasterAdmin
+            ? await ensureAdminRecord(fbUser.uid, fbUser.email, 'super_admin')
+            : false;
 
           let cloudProfile = await dataService.fetchMemberFromCloud(fbUser.uid);
 
           if (cloudProfile) {
-            if (isMasterAdmin && (cloudProfile.role !== 'super_admin' || cloudProfile.status !== 'Active')) {
+            if (
+              isMasterAdmin &&
+              adminReady &&
+              (cloudProfile.role !== 'super_admin' || cloudProfile.status !== 'Active')
+            ) {
               cloudProfile = await dataService.updateMemberProfile(
                 {
                   id: fbUser.uid,
@@ -104,18 +111,24 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               addressEn: '',
               avatarUrl: fbUser.photoURL || undefined,
               proposedMemberId: isMasterAdmin ? 'KRC-DEV-001' : undefined,
-              isVerifiedMasterAdmin: isMasterAdmin,
+              isVerifiedMasterAdmin: isMasterAdmin && adminReady,
             });
             setCurrentUser(newProfile);
           }
         } catch (err) {
           console.error('Failed to sync authenticated profile:', err);
-          const cached = dataService.getMemberById(fbUser.uid);
-          setCurrentUser(cached || null);
+          setAuthError(
+            getFriendlyErrorMessage(
+              err,
+              'প্রোফাইল তথ্য সার্ভার থেকে লোড করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।'
+            )
+          );
+          setCurrentUser(null);
         }
       } else {
         // Session cleared or logged out: wipe sensitive localStorage cache immediately
         dataService.clearAllLocalCache();
+        setAuthError(null);
         setCurrentUser(null);
       }
 
@@ -186,10 +199,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       await signInWithEmail(email, password);
       return { success: true };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('user-not-found')) {
-        return { success: false, error: 'এই অ্যাকাউন্টটি খুঁজে পাওয়া যায়নি। অনুগ্রহ করে প্রথমে রেজিস্টার করুন।' };
-      }
       return { success: false, error: getFriendlyErrorMessage(err, 'লগইন ব্যর্থ হয়েছে।') };
     }
   };
@@ -205,8 +214,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       return { success: true };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
+      // Avoid account enumeration by returning success if email is not registered
       if (msg.includes('user-not-found')) {
-        return { success: false, error: 'এই ইমেইল দিয়ে কোনো অ্যাকাউন্ট খোলা নেই।' };
+        return { success: true };
       }
       if (msg.includes('invalid-email')) {
         return { success: false, error: 'ইমেইল ঠিকানার ফরম্যাট সঠিক নয়।' };
@@ -250,20 +260,33 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
 
     if (data.proposedMemberId && data.proposedMemberId.trim()) {
-      await dataService.allocateUniqueMemberId('__precheck__', data.proposedMemberId);
+      // Validate format locally before creating Auth account; uniqueness is enforced atomically inside Firestore.
+      dataService.validateProposedMemberId(data.proposedMemberId);
     }
 
     emailSignupInProgressRef.current = true;
+    let createdAuthUser: FirebaseUser | null = null;
     try {
-      const fbUser = await registerWithEmail(data.email, data.password, data.fullName);
+      createdAuthUser = await registerWithEmail(data.email, data.password, data.fullName);
 
       const newMember = await dataService.registerMember({
         ...data,
-        id: fbUser.uid,
+        id: createdAuthUser.uid,
       });
 
+      setAuthError(null);
       setCurrentUser(newMember);
       return newMember;
+    } catch (err) {
+      // Roll back freshly created Auth user if profile/Member ID atomic claim failed
+      if (createdAuthUser) {
+        try {
+          await createdAuthUser.delete();
+        } catch (cleanupErr) {
+          console.warn('Failed to roll back Auth user after profile creation error:', cleanupErr);
+        }
+      }
+      throw err;
     } finally {
       emailSignupInProgressRef.current = false;
     }
@@ -273,6 +296,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     dataService.clearAllLocalCache();
     await logOutFirebase();
     dataService.clearAllLocalCache();
+    setAuthError(null);
     setCurrentUser(null);
   };
 
@@ -284,6 +308,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       memberId: _m,
       id: _i,
       email: _e,
+      designation: _d,
+      designationEn: _de,
+      joinedDate: _jd,
+      joinedDateEn: _jde,
+      committeeHistory: _ch,
+      stats: _st,
+      achievements: _ac,
+      documents: _doc,
       ...safeUpdates
     } = data;
 
@@ -321,6 +353,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         isSuperAdmin,
         isPendingApproval,
         isAuthLoading,
+        authError,
         firebaseUser,
         login,
         loginWithGoogle,
