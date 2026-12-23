@@ -103,6 +103,43 @@ service cloud.firestore {
       );
     }
 
+    function isIndexSyncedWithMemberAfter(memberId, memberData) {
+      return existsAfter(/databases/$(database)/documents/member_id_index/$(memberData.memberId)) &&
+        getAfter(/databases/$(database)/documents/member_id_index/$(memberData.memberId)).data.uid == memberId &&
+        getAfter(/databases/$(database)/documents/member_id_index/$(memberData.memberId)).data.memberId == memberData.memberId &&
+        getAfter(/databases/$(database)/documents/member_id_index/$(memberData.memberId)).data.email == memberData.email;
+    }
+
+    function isDirectorySyncedWithMemberAfter(memberId, memberData) {
+      return existsAfter(/databases/$(database)/documents/member_directory/$(memberId)) &&
+        getAfter(/databases/$(database)/documents/member_directory/$(memberId)).data.id == memberId &&
+        getAfter(/databases/$(database)/documents/member_directory/$(memberId)).data.memberId == memberData.memberId &&
+        getAfter(/databases/$(database)/documents/member_directory/$(memberId)).data.status == memberData.status;
+    }
+
+    function isMemberCrossDocConsistentOnUpdate(memberId) {
+      return (
+        incoming().memberId == existing().memberId || (
+          isIndexSyncedWithMemberAfter(memberId, incoming()) &&
+          !existsAfter(/databases/$(database)/documents/member_id_index/$(existing().memberId)) &&
+          isDirectorySyncedWithMemberAfter(memberId, incoming())
+        )
+      ) && (
+        incoming().email == existing().email ||
+        isIndexSyncedWithMemberAfter(memberId, incoming())
+      ) && (
+        incoming().status == existing().status ||
+        isDirectorySyncedWithMemberAfter(memberId, incoming())
+      );
+    }
+
+    function isDirectoryConsistentWithMemberAfter(memberId, dirData) {
+      return existsAfter(/databases/$(database)/documents/members/$(memberId)) &&
+        getAfter(/databases/$(database)/documents/members/$(memberId)).data.id == memberId &&
+        getAfter(/databases/$(database)/documents/members/$(memberId)).data.memberId == dirData.memberId &&
+        getAfter(/databases/$(database)/documents/members/$(memberId)).data.status == dirData.status;
+    }
+
     // =====================================================
     // VALIDATION BLUEPRINTS (MATCHING firebase-blueprint.json)
     // =====================================================
@@ -210,7 +247,8 @@ service cloud.firestore {
           'id', 'title', 'titleEn', 'description', 'descriptionEn',
           'date', 'dateEn', 'time', 'timeEn', 'location', 'locationEn',
           'organizer', 'organizerEn', 'coverImage', 'status',
-          'maxParticipants', 'participantsCount', 'agenda', 'isUserRegistered'
+          'maxParticipants', 'participantsCount', 'agenda', 'isUserRegistered',
+          'lastCancelledRsvpUid'
         ]) &&
         data.id == eventDocId &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
@@ -230,7 +268,8 @@ service cloud.firestore {
         isOptionalNumber(data, 'maxParticipants', 1, 100000) &&
         data.participantsCount is number && data.participantsCount >= 0 && data.participantsCount <= 100000 &&
         (!('agenda' in data) || (data.agenda is list && data.agenda.size() <= 30)) &&
-        isOptionalBool(data, 'isUserRegistered');
+        isOptionalBool(data, 'isUserRegistered') &&
+        (!('lastCancelledRsvpUid' in data) || isValidId(data.lastCancelledRsvpUid));
     }
 
     function isValidEventRsvp(data, eventDocId, userId) {
@@ -465,12 +504,14 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(memberId) && isValidMember(incoming(), memberId) && (
         (
           isSuperAdmin() &&
-          (existing().role != 'super_admin' || request.auth.uid == memberId)
+          (existing().role != 'super_admin' || request.auth.uid == memberId) &&
+          isMemberCrossDocConsistentOnUpdate(memberId)
         ) ||
         (
           isAdmin() &&
           !(existing().role in ['admin', 'super_admin']) &&
-          !(incoming().role in ['admin', 'super_admin'])
+          !(incoming().role in ['admin', 'super_admin']) &&
+          isMemberCrossDocConsistentOnUpdate(memberId)
         ) ||
         (
           request.auth.uid == memberId &&
@@ -486,10 +527,13 @@ service cloud.firestore {
         )
       );
 
-      allow delete: if isSignedIn() && isValidId(memberId) && (
-        (isSuperAdmin() && existing().role != 'super_admin') ||
-        (isAdmin() && !(existing().role in ['admin', 'super_admin']))
-      );
+      allow delete: if isSignedIn() && isValidId(memberId) &&
+        !existsAfter(/databases/$(database)/documents/member_directory/$(memberId)) &&
+        !existsAfter(/databases/$(database)/documents/member_id_index/$(existing().memberId)) &&
+        (
+          (isSuperAdmin() && existing().role != 'super_admin') ||
+          (isAdmin() && !(existing().role in ['admin', 'super_admin']))
+        );
     }
 
     // =====================================================
@@ -521,12 +565,18 @@ service cloud.firestore {
           )
         );
       allow update: if isSignedIn() && isValidId(memberId) && isValidDirectoryEntry(incoming(), memberId) && (
-        isSuperAdmin() ||
         (
-          isAdmin() && (
+          isSuperAdmin() &&
+          isDirectoryConsistentWithMemberAfter(memberId, incoming())
+        ) ||
+        (
+          isAdmin() &&
+          isDirectoryConsistentWithMemberAfter(memberId, incoming()) &&
+          (
             !exists(/databases/$(database)/documents/members/$(memberId)) ||
             !(get(/databases/$(database)/documents/members/$(memberId)).data.role in ['admin', 'super_admin'])
-          )
+          ) &&
+          !(getAfter(/databases/$(database)/documents/members/$(memberId)).data.role in ['admin', 'super_admin'])
         ) ||
         (
           request.auth.uid == memberId &&
@@ -566,10 +616,15 @@ service cloud.firestore {
       allow get: if isValidId(eventId);
       allow list: if true;
       allow create: if isSecretary() && isValidId(eventId) && isValidEvent(incoming(), eventId);
-      // A member can only change participantsCount by exactly one, in the same transaction/batch as
-      // creating (count + 1) or deleting (count - 1) their own RSVP document.
+      // Metadata updates by secretary/admin must leave participantsCount and lastCancelledRsvpUid untouched.
+      // Any counter change must be paired 1-to-1 atomically with creating or deleting the matching RSVP doc.
       allow update: if isValidId(eventId) && isValidEvent(incoming(), eventId) && (
-        isSecretary() || (
+        (
+          isSecretary() &&
+          !('participantsCount' in incoming().diff(existing()).affectedKeys()) &&
+          !('lastCancelledRsvpUid' in incoming().diff(existing()).affectedKeys())
+        ) ||
+        (
           isActiveMember() &&
           incoming().diff(existing()).affectedKeys().hasOnly(['participantsCount']) &&
           incoming().participantsCount is int &&
@@ -594,9 +649,29 @@ service cloud.firestore {
               !existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(request.auth.uid))
             )
           )
+        ) ||
+        (
+          isSecretary() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['participantsCount', 'lastCancelledRsvpUid']) &&
+          incoming().participantsCount is int &&
+          'lastCancelledRsvpUid' in incoming() &&
+          isValidId(incoming().lastCancelledRsvpUid) &&
+          exists(/databases/$(database)/documents/events/$(eventId)/rsvps/$(incoming().lastCancelledRsvpUid)) &&
+          !existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(incoming().lastCancelledRsvpUid)) &&
+          (
+            (
+              existing().participantsCount > 0 &&
+              incoming().participantsCount == existing().participantsCount - 1
+            ) ||
+            (
+              existing().participantsCount == 0 &&
+              incoming().participantsCount == 0
+            )
+          )
         )
       );
-      allow delete: if isSecretary() && isValidId(eventId);
+      // Prevent deleting an event while active RSVPs remain counted; cancel RSVPs down to 0 first.
+      allow delete: if isSecretary() && isValidId(eventId) && existing().participantsCount == 0;
 
       match /rsvps/{userId} {
         allow get: if isSignedIn() && isValidId(eventId) && isValidId(userId) && (
@@ -613,24 +688,42 @@ service cloud.firestore {
             get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount + 1 &&
           getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantsCount <=
             get(/databases/$(database)/documents/events/$(eventId)).data.get('maxParticipants', 100000);
-        // Deleting your own RSVP must come with the matching participantsCount - 1 atomically.
-        allow delete: if isSignedIn() && isValidId(eventId) && isValidId(userId) && (
-          isSecretary() || (
-            request.auth.uid == userId &&
-            exists(/databases/$(database)/documents/events/$(eventId)) &&
+        // Deleting ANY RSVP (by owner, secretary, admin, or super_admin) must atomically decrement
+        // participantsCount by 1 (or keep 0 if already 0). Admin/secretary cancellations of another user's
+        // RSVP must also bind lastCancelledRsvpUid == userId for 1-to-1 integrity.
+        allow delete: if isSignedIn() && isValidId(eventId) && isValidId(userId) &&
+          exists(/databases/$(database)/documents/events/$(eventId)) && (
             (
+              existsAfter(/databases/$(database)/documents/events/$(eventId)) &&
               (
-                get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount > 0 &&
-                getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantsCount ==
-                  get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount - 1
-              ) ||
+                (
+                  get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount > 0 &&
+                  getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantsCount ==
+                    get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount - 1
+                ) ||
+                (
+                  get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount == 0 &&
+                  getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantsCount == 0
+                )
+              ) &&
               (
-                get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount == 0 &&
-                getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantsCount == 0
+                (
+                  request.auth.uid == userId &&
+                  !('lastCancelledRsvpUid' in getAfter(/databases/$(database)/documents/events/$(eventId)).data.diff(get(/databases/$(database)/documents/events/$(eventId)).data).affectedKeys())
+                ) ||
+                (
+                  isSecretary() &&
+                  'lastCancelledRsvpUid' in getAfter(/databases/$(database)/documents/events/$(eventId)).data &&
+                  getAfter(/databases/$(database)/documents/events/$(eventId)).data.lastCancelledRsvpUid == userId
+                )
               )
+            ) ||
+            (
+              isSecretary() &&
+              !existsAfter(/databases/$(database)/documents/events/$(eventId)) &&
+              get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount == 0
             )
-          )
-        );
+          );
       }
     }
 

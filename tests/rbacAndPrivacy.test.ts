@@ -389,6 +389,61 @@ describe('RBAC Admin Separation, Donor Consent Privacy, Meetings/Albums Privacy 
     expect(mockState.docs.get('events/ev-1')?.participantsCount).toBe(1);
   });
 
+  it('atomically cancels another member RSVP as staff and blocks deleting events with active RSVPs', async () => {
+    const event = {
+      id: 'ev-staff',
+      title: 'সমাবেশ',
+      titleEn: 'Gathering',
+      description: 'desc',
+      descriptionEn: 'desc',
+      date: '2026-07-01',
+      dateEn: '2026-07-01',
+      time: '10:00',
+      timeEn: '10:00',
+      location: 'কাঞ্চনা',
+      locationEn: 'Kanchana',
+      organizer: 'KRC',
+      organizerEn: 'KRC',
+      coverImage: '',
+      status: 'upcoming',
+      maxParticipants: 10,
+      participantsCount: 1,
+    };
+    mockState.docs.set('events/ev-staff', { ...event });
+    mockState.docs.set('events/ev-staff/rsvps/uid-m1', {
+      uid: 'uid-m1',
+      eventId: 'ev-staff',
+      memberName: 'Member 1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+    localStorage.setItem(STORAGE_KEYS.EVENTS, JSON.stringify([event]));
+
+    // Regular member cannot use administrative RSVP cancellation or delete event
+    mockState.currentUser = { uid: 'uid-m2', email: 'm2@example.com', emailVerified: true };
+    await expect(dataService.cancelEventRSVPByAdmin('ev-staff', 'uid-m1', 'member')).rejects.toThrow('অননুমোদিত');
+    await expect(dataService.deleteEventSafely('ev-staff', 'member')).rejects.toThrow('অননুমোদিত');
+
+    // Secretary cannot delete event while participantsCount > 0
+    mockState.currentUser = { uid: 'uid-sec', email: 'sec@example.com', emailVerified: true };
+    await expect(dataService.deleteEventSafely('ev-staff', 'secretary')).rejects.toThrow('সক্রিয় RSVP');
+
+    // Missing RSVP fails cleanly without touching counter
+    await expect(dataService.cancelEventRSVPByAdmin('ev-staff', 'uid-missing', 'secretary')).rejects.toThrow('পাওয়া যায়নি');
+    expect(mockState.docs.get('events/ev-staff')?.participantsCount).toBe(1);
+
+    // Valid atomic admin cancellation removes RSVP, decrements counter, and binds lastCancelledRsvpUid
+    const cancelled = await dataService.cancelEventRSVPByAdmin('ev-staff', 'uid-m1', 'secretary');
+    expect(cancelled.participantsCount).toBe(0);
+    expect(cancelled.lastCancelledRsvpUid).toBe('uid-m1');
+    expect(mockState.docs.get('events/ev-staff/rsvps/uid-m1')).toBeUndefined();
+    expect(mockState.docs.get('events/ev-staff')?.lastCancelledRsvpUid).toBe('uid-m1');
+
+    // Now safe event deletion succeeds cleanly
+    await dataService.deleteEventSafely('ev-staff', 'admin');
+    expect(mockState.docs.get('events/ev-staff')).toBeUndefined();
+    expect(dataService.getEvents().find(e => e.id === 'ev-staff')).toBeUndefined();
+  });
+
   it('ships clean Registration Form defaults without wrong address, hardcoded DOB, or stock avatar URL', () => {
     expect(INITIAL_REGISTER_FORM.address).toBe('');
     expect(INITIAL_REGISTER_FORM.addressEn).toBe('');

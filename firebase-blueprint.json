@@ -113,7 +113,8 @@
         "coverImage": { "type": "string", "maxLength": 500 },
         "status": { "type": "string", "enum": ["upcoming", "ongoing", "completed", "cancelled"] },
         "maxParticipants": { "type": "number" },
-        "participantsCount": { "type": "number" }
+        "participantsCount": { "type": "number" },
+        "lastCancelledRsvpUid": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "title", "description", "date", "location", "status", "participantsCount"]
     },

@@ -82,7 +82,11 @@ describe('Firestore Security Rules Structural & Least-Privilege Audit', () => {
 
     const directoryBlock = extractMatchBlock('/member_directory/{memberId}');
     expect(directoryBlock).toContain('existsAfter(/databases/$(database)/documents/members/');
+    expect(directoryBlock).toContain('isDirectoryConsistentWithMemberAfter(memberId, incoming())');
     expect(directoryBlock).toContain("!(get(/databases/$(database)/documents/members/$(memberId)).data.role in ['admin', 'super_admin'])");
+    expect(membersBlock).toContain('isMemberCrossDocConsistentOnUpdate(memberId)');
+    expect(membersBlock).toContain('!existsAfter(/databases/$(database)/documents/member_directory/$(memberId))');
+    expect(membersBlock).toContain('!existsAfter(/databases/$(database)/documents/member_id_index/$(existing().memberId))');
   });
 
   it('enforces explicit donor phoneConsent and Active membership on /blood_donors', () => {
@@ -120,5 +124,11 @@ describe('Firestore Security Rules Structural & Least-Privilege Audit', () => {
     expect(eventsBlock).toContain("existing().status in ['upcoming', 'ongoing']");
     expect(eventsBlock).toContain("existing().get('maxParticipants', 100000)");
     expect(eventsBlock).toContain("get(/databases/$(database)/documents/events/$(eventId)).data.status in ['upcoming', 'ongoing']");
+    expect(eventsBlock).toContain('allow delete: if isSecretary() && isValidId(eventId) && existing().participantsCount == 0;');
+    expect(eventsBlock).toContain('lastCancelledRsvpUid');
+    const rsvpBlock = extractMatchBlock('/rsvps/{userId}');
+    expect(rsvpBlock).not.toMatch(/allow\s+delete:\s*if[^;]*\|\|\s*isSecretary\(\)\s*;/);
+    expect(rsvpBlock).toContain('getAfter(/databases/$(database)/documents/events/$(eventId)).data.lastCancelledRsvpUid == userId');
+    expect(rsvpBlock).toContain("!existsAfter(/databases/$(database)/documents/events/$(eventId))");
   });
 });

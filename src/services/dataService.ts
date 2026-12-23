@@ -1111,6 +1111,120 @@ class DataService {
     return updatedEventData;
   }
 
+  async cancelEventRSVPByAdmin(
+    eventId: string,
+    targetUserId: string,
+    actorRole?: UserRole
+  ): Promise<ClubEvent> {
+    if (!actorRole || !STAFF_ROLES.includes(actorRole)) {
+      throw new Error('অননুমোদিত: কেবলমাত্র সম্পাদক ও অ্যাডমিন অন্য সদস্যের ইভেন্ট নিবন্ধন বাতিল করতে পারেন।');
+    }
+    if (!auth.currentUser) {
+      throw new Error('প্রথমে লগইন করুন।');
+    }
+    if (!eventId || !targetUserId) {
+      throw new Error('অবৈধ ইভেন্ট বা সদস্য আইডি।');
+    }
+
+    const rsvpRef = doc(db, 'events', eventId, 'rsvps', targetUserId);
+    const eventRef = doc(db, 'events', eventId);
+
+    let updatedEventData: ClubEvent;
+    try {
+      updatedEventData = await runTransaction(db, async (tx) => {
+        const eventSnap = await tx.get(eventRef);
+        if (!eventSnap.exists()) {
+          throw new Error('ইভেন্ট পাওয়া যায়নি।');
+        }
+        const rsvpSnap = await tx.get(rsvpRef);
+        if (!rsvpSnap.exists()) {
+          throw new Error('সংশ্লিষ্ট সদস্যের RSVP নিবন্ধন পাওয়া যায়নি।');
+        }
+
+        const liveEvent = eventSnap.data() as ClubEvent;
+        const liveCount = Math.max(0, Math.floor(Number(liveEvent.participantsCount) || 0));
+        const nextCount = liveCount > 0 ? liveCount - 1 : 0;
+
+        tx.delete(rsvpRef);
+        tx.update(eventRef, {
+          participantsCount: nextCount,
+          lastCancelledRsvpUid: targetUserId,
+        });
+
+        return {
+          ...liveEvent,
+          id: liveEvent.id || eventId,
+          participantsCount: nextCount,
+          lastCancelledRsvpUid: targetUserId,
+        };
+      });
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes('ইভেন্ট') || err.message.includes('RSVP'))
+      ) {
+        throw err;
+      }
+      handleFirestoreError(err, OperationType.DELETE, `events/${eventId}/rsvps/${targetUserId}`);
+    }
+
+    const events = this.getEvents();
+    const index = events.findIndex(e => e.id === eventId);
+    if (index !== -1) {
+      events[index] = {
+        ...updatedEventData,
+        isUserRegistered:
+          auth.currentUser?.uid === targetUserId ? false : events[index].isUserRegistered,
+      };
+    } else {
+      events.unshift(updatedEventData);
+    }
+    saveToStorage(STORAGE_KEYS.EVENTS, events);
+    return updatedEventData;
+  }
+
+  async deleteEventSafely(
+    eventId: string,
+    actorRole?: UserRole
+  ): Promise<void> {
+    if (!actorRole || !STAFF_ROLES.includes(actorRole)) {
+      throw new Error('অননুমোদিত: কেবলমাত্র সম্পাদক ও অ্যাডমিন ইভেন্ট মুছতে পারেন।');
+    }
+    if (!auth.currentUser) {
+      throw new Error('প্রথমে লগইন করুন।');
+    }
+    if (!eventId) {
+      throw new Error('অবৈধ ইভেন্ট আইডি।');
+    }
+
+    const eventRef = doc(db, 'events', eventId);
+    try {
+      await runTransaction(db, async (tx) => {
+        const eventSnap = await tx.get(eventRef);
+        if (!eventSnap.exists()) {
+          throw new Error('ইভেন্ট পাওয়া যায়নি।');
+        }
+        const liveEvent = eventSnap.data() as ClubEvent;
+        const liveCount = Math.max(0, Math.floor(Number(liveEvent.participantsCount) || 0));
+        if (liveCount > 0) {
+          throw new Error('ইভেন্টে সক্রিয় RSVP রয়েছে। ডেটা অসঙ্গতি এড়াতে আগে সকল RSVP বাতিল করুন।');
+        }
+        tx.delete(eventRef);
+      });
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes('ইভেন্ট') || err.message.includes('RSVP'))
+      ) {
+        throw err;
+      }
+      handleFirestoreError(err, OperationType.DELETE, `events/${eventId}`);
+    }
+
+    const events = this.getEvents().filter(e => e.id !== eventId);
+    saveToStorage(STORAGE_KEYS.EVENTS, events);
+  }
+
   async createEvent(
     eventData: Omit<ClubEvent, 'id' | 'participantsCount'>,
     actorRole?: UserRole

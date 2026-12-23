@@ -122,6 +122,7 @@ export interface ClubEvent {
   participantsCount: number;
   isUserRegistered?: boolean;
   agenda?: string[];
+  lastCancelledRsvpUid?: string;
 }
 
 export interface Album {
