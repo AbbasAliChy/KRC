@@ -113,8 +113,7 @@
         "coverImage": { "type": "string", "maxLength": 500 },
         "status": { "type": "string", "enum": ["upcoming", "ongoing", "completed", "cancelled"] },
         "maxParticipants": { "type": "number" },
-        "participantsCount": { "type": "number" },
-        "lastCancelledRsvpUid": { "type": "string", "maxLength": 128 }
+        "participantsCount": { "type": "number" }
       },
       "required": ["id", "title", "description", "date", "location", "status", "participantsCount"]
     },
@@ -129,6 +128,18 @@
         "createdAt": { "type": "string", "maxLength": 50 }
       },
       "required": ["uid", "eventId", "memberName", "createdAt"]
+    },
+    "EventRsvpCancellationControl": {
+      "title": "EventRsvpCancellationControl",
+      "description": "Private staff-only atomic sequence control binding administrative RSVP deletions to exact counter decrements without exposing UIDs on public events",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "maxLength": 128 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "operationSeq": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["eventId", "targetUid", "operationSeq", "updatedAt"]
     },
     "FinancialTransaction": {
       "title": "FinancialTransaction",
@@ -238,7 +249,11 @@
     },
     "/events/{eventId}/rsvps/{userId}": {
       "schema": "EventRsvp",
-      "description": "Per-user RSVP records for active members"
+      "description": "Per-user RSVP records for active members (staff list/get for management and orphan cleanup)"
+    },
+    "/events/{eventId}/admin_controls/{controlId}": {
+      "schema": "EventRsvpCancellationControl",
+      "description": "Private staff-only atomic RSVP cancellation control records (never readable by public or regular members)"
     },
     "/transactions/{transactionId}": {
       "schema": "FinancialTransaction",

@@ -426,48 +426,101 @@ describe('Firestore Emulator Security Rules Verification', () => {
       });
     });
 
-    it('blocks secretary and admin from deleting RSVPs without atomic counter decrement and binding', async () => {
+    it('keeps administrative cancellation target UIDs private and rejects public lastCancelledRsvpUid', async () => {
+      const anonDb = testEnv.unauthenticatedContext().firestore();
+      const m1Db = testEnv.authenticatedContext('uid-active-1', { email: 'active1@example.com' }).firestore();
+      const secDb = testEnv.authenticatedContext('uid-secretary', { email: 'secretary@example.com' }).firestore();
+
+      // Writing lastCancelledRsvpUid on publicly readable events/{eventId} must be rejected
+      await assertFails(
+        updateDoc(doc(secDb, 'events', 'ev-with-rsvps'), { lastCancelledRsvpUid: 'uid-active-1' })
+      );
+
+      // Valid admin cancellation creates private admin_controls/rsvp_cancellation
+      const cancelBatch = writeBatch(secDb);
+      cancelBatch.set(doc(secDb, 'events', 'ev-with-rsvps', 'admin_controls', 'rsvp_cancellation'), {
+        eventId: 'ev-with-rsvps',
+        targetUid: 'uid-active-1',
+        operationSeq: 1,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      });
+      cancelBatch.delete(doc(secDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-1'));
+      cancelBatch.update(doc(secDb, 'events', 'ev-with-rsvps'), { participantsCount: 1 });
+      await assertSucceeds(cancelBatch.commit());
+
+      // Anonymous users and regular active members CANNOT read private admin_controls or list other RSVPs
+      await assertFails(getDoc(doc(anonDb, 'events', 'ev-with-rsvps', 'admin_controls', 'rsvp_cancellation')));
+      await assertFails(getDoc(doc(m1Db, 'events', 'ev-with-rsvps', 'admin_controls', 'rsvp_cancellation')));
+      await assertFails(getDocs(collection(m1Db, 'events', 'ev-with-rsvps', 'admin_controls')));
+      await assertFails(getDocs(collection(m1Db, 'events', 'ev-with-rsvps', 'rsvps')));
+
+      // Public event doc contains NO member UID fields
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const snap = await getDoc(doc(ctx.firestore(), 'events', 'ev-with-rsvps'));
+        expect('lastCancelledRsvpUid' in (snap.data() || {})).toBe(false);
+        expect(JSON.stringify(snap.data())).not.toContain('uid-active-1');
+      });
+
+      // Staff CAN list event RSVPs and read their own control doc
+      await assertSucceeds(getDocs(collection(secDb, 'events', 'ev-with-rsvps', 'rsvps')));
+      await assertSucceeds(getDoc(doc(secDb, 'events', 'ev-with-rsvps', 'admin_controls', 'rsvp_cancellation')));
+      // Even staff cannot list admin_controls or delete the control doc while the event exists
+      await assertFails(getDocs(collection(secDb, 'events', 'ev-with-rsvps', 'admin_controls')));
+      await assertFails(deleteDoc(doc(secDb, 'events', 'ev-with-rsvps', 'admin_controls', 'rsvp_cancellation')));
+    });
+
+    it('blocks secretary and admin from deleting RSVPs without atomic counter decrement and monotonic control sequence', async () => {
       const secDb = testEnv.authenticatedContext('uid-secretary', { email: 'secretary@example.com' }).firestore();
       const adminDb = testEnv.authenticatedContext('uid-admin', { email: 'admin@example.com', email_verified: true }).firestore();
 
-      // Secretary deleting an RSVP without decrementing participantsCount must fail
+      // Secretary/admin deleting an RSVP without decrementing participantsCount must fail
       await assertFails(deleteDoc(doc(secDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-1')));
-
-      // Admin deleting another member's RSVP without decrementing participantsCount must fail
       await assertFails(deleteDoc(doc(adminDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-1')));
 
-      // Admin decrementing count without setting matching lastCancelledRsvpUid must fail
-      const missingBindBatch = writeBatch(adminDb);
-      missingBindBatch.delete(doc(adminDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-1'));
-      missingBindBatch.update(doc(adminDb, 'events', 'ev-with-rsvps'), { participantsCount: 1 });
-      await assertFails(missingBindBatch.commit());
+      // Decrementing count without creating private control doc must fail
+      const missingCtrlBatch = writeBatch(adminDb);
+      missingCtrlBatch.delete(doc(adminDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-1'));
+      missingCtrlBatch.update(doc(adminDb, 'events', 'ev-with-rsvps'), { participantsCount: 1 });
+      await assertFails(missingCtrlBatch.commit());
 
-      // Admin setting wrong lastCancelledRsvpUid must fail
+      // Setting wrong targetUid in control doc must fail
       const wrongBindBatch = writeBatch(adminDb);
-      wrongBindBatch.delete(doc(adminDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-1'));
-      wrongBindBatch.update(doc(adminDb, 'events', 'ev-with-rsvps'), {
-        participantsCount: 1,
-        lastCancelledRsvpUid: 'uid-active-2',
+      wrongBindBatch.set(doc(adminDb, 'events', 'ev-with-rsvps', 'admin_controls', 'rsvp_cancellation'), {
+        eventId: 'ev-with-rsvps',
+        targetUid: 'uid-active-2',
+        operationSeq: 1,
+        updatedAt: '2026-01-01T00:00:00.000Z',
       });
+      wrongBindBatch.delete(doc(adminDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-1'));
+      wrongBindBatch.update(doc(adminDb, 'events', 'ev-with-rsvps'), { participantsCount: 1 });
       await assertFails(wrongBindBatch.commit());
 
-      // Secretary deleting 2 RSVPs while only decrementing by 1 must fail
+      // Deleting 2 RSVPs while only decrementing by 1 and advancing seq by 1 must fail
       const doubleDeleteBatch = writeBatch(secDb);
+      doubleDeleteBatch.set(doc(secDb, 'events', 'ev-with-rsvps', 'admin_controls', 'rsvp_cancellation'), {
+        eventId: 'ev-with-rsvps',
+        targetUid: 'uid-active-1',
+        operationSeq: 1,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      });
       doubleDeleteBatch.delete(doc(secDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-1'));
       doubleDeleteBatch.delete(doc(secDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-2'));
-      doubleDeleteBatch.update(doc(secDb, 'events', 'ev-with-rsvps'), {
-        participantsCount: 1,
-        lastCancelledRsvpUid: 'uid-active-1',
-      });
+      doubleDeleteBatch.update(doc(secDb, 'events', 'ev-with-rsvps'), { participantsCount: 1 });
       await assertFails(doubleDeleteBatch.commit());
 
-      // Secretary cannot arbitrarily reset participantsCount or delete an event with active RSVPs
+      // Arbitrarily resetting participantsCount or deleting an event with active RSVPs must fail
       await assertFails(updateDoc(doc(secDb, 'events', 'ev-with-rsvps'), { participantsCount: 0 }));
       await assertFails(deleteDoc(doc(secDb, 'events', 'ev-with-rsvps')));
 
-      // Secretary mixing own RSVP delete with lastCancelledRsvpUid targeting another member must fail
+      // Mixing own RSVP delete with private control sequence increment (including repeat-UID replay!) must fail
       await testEnv.withSecurityRulesDisabled(async (ctx) => {
         const db = ctx.firestore();
+        await setDoc(doc(db, 'events', 'ev-with-rsvps', 'admin_controls', 'rsvp_cancellation'), {
+          eventId: 'ev-with-rsvps',
+          targetUid: 'uid-active-1',
+          operationSeq: 1,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        });
         await setDoc(doc(db, 'events', 'ev-with-rsvps', 'rsvps', 'uid-secretary'), {
           uid: 'uid-secretary',
           eventId: 'ev-with-rsvps',
@@ -477,43 +530,73 @@ describe('Firestore Emulator Security Rules Verification', () => {
         await updateDoc(doc(db, 'events', 'ev-with-rsvps'), { participantsCount: 3 });
       });
 
-      const mixedBatch = writeBatch(secDb);
-      mixedBatch.delete(doc(secDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-secretary'));
-      mixedBatch.delete(doc(secDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-1'));
-      mixedBatch.update(doc(secDb, 'events', 'ev-with-rsvps'), {
-        participantsCount: 2,
-        lastCancelledRsvpUid: 'uid-active-1',
+      const replayMixedBatch = writeBatch(secDb);
+      replayMixedBatch.delete(doc(secDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-secretary'));
+      replayMixedBatch.delete(doc(secDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-1'));
+      replayMixedBatch.update(doc(secDb, 'events', 'ev-with-rsvps'), { participantsCount: 2 });
+      await assertFails(replayMixedBatch.commit());
+
+      const seqMixedBatch = writeBatch(secDb);
+      seqMixedBatch.set(doc(secDb, 'events', 'ev-with-rsvps', 'admin_controls', 'rsvp_cancellation'), {
+        eventId: 'ev-with-rsvps',
+        targetUid: 'uid-active-1',
+        operationSeq: 2,
+        updatedAt: '2026-01-01T00:00:01.000Z',
       });
-      await assertFails(mixedBatch.commit());
+      seqMixedBatch.delete(doc(secDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-secretary'));
+      seqMixedBatch.delete(doc(secDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-1'));
+      seqMixedBatch.update(doc(secDb, 'events', 'ev-with-rsvps'), { participantsCount: 2 });
+      await assertFails(seqMixedBatch.commit());
     });
 
-    it('allows valid atomic administrative RSVP cancellations and event deletion once count reaches 0', async () => {
+    it('supports concurrent administrative cancellations and prevents orphaned control docs on event deletion', async () => {
       const secDb = testEnv.authenticatedContext('uid-secretary', { email: 'secretary@example.com' }).firestore();
       const adminDb = testEnv.authenticatedContext('uid-admin', { email: 'admin@example.com', email_verified: true }).firestore();
 
-      // Secretary atomically cancels uid-active-1 (2 -> 1)
-      const secCancelBatch = writeBatch(secDb);
-      secCancelBatch.delete(doc(secDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-1'));
-      secCancelBatch.update(doc(secDb, 'events', 'ev-with-rsvps'), {
-        participantsCount: 1,
-        lastCancelledRsvpUid: 'uid-active-1',
-      });
-      await assertSucceeds(secCancelBatch.commit());
+      const adminCancelTx = async (db: typeof secDb, targetUid: string) => {
+        const eventRef = doc(db, 'events', 'ev-with-rsvps');
+        const rsvpRef = doc(db, 'events', 'ev-with-rsvps', 'rsvps', targetUid);
+        const ctrlRef = doc(db, 'events', 'ev-with-rsvps', 'admin_controls', 'rsvp_cancellation');
+        await runTransaction(db, async (tx) => {
+          const evSnap = await tx.get(eventRef);
+          const ctrlSnap = await tx.get(ctrlRef);
+          const count = Number(evSnap.data()?.participantsCount || 0);
+          const seq = ctrlSnap.exists() ? Number(ctrlSnap.data()?.operationSeq || 0) : 0;
+          tx.set(ctrlRef, {
+            eventId: 'ev-with-rsvps',
+            targetUid,
+            operationSeq: seq + 1,
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          });
+          tx.delete(rsvpRef);
+          tx.update(eventRef, { participantsCount: count > 0 ? count - 1 : 0 });
+        });
+      };
 
-      // Admin atomically cancels uid-active-2 (1 -> 0)
-      const adminCancelBatch = writeBatch(adminDb);
-      adminCancelBatch.delete(doc(adminDb, 'events', 'ev-with-rsvps', 'rsvps', 'uid-active-2'));
-      adminCancelBatch.update(doc(adminDb, 'events', 'ev-with-rsvps'), {
-        participantsCount: 0,
-        lastCancelledRsvpUid: 'uid-active-2',
+      // Concurrent cancellations from secretary & admin serialize cleanly to count=0, seq=2
+      await Promise.all([
+        adminCancelTx(secDb, 'uid-active-1'),
+        adminCancelTx(adminDb, 'uid-active-2'),
+      ]);
+
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const evSnap = await getDoc(doc(ctx.firestore(), 'events', 'ev-with-rsvps'));
+        const ctrlSnap = await getDoc(doc(ctx.firestore(), 'events', 'ev-with-rsvps', 'admin_controls', 'rsvp_cancellation'));
+        expect(evSnap.data()?.participantsCount).toBe(0);
+        expect(ctrlSnap.data()?.operationSeq).toBe(2);
       });
-      await assertSucceeds(adminCancelBatch.commit());
 
       // Pure metadata update leaving counter untouched continues to succeed
       await assertSucceeds(updateDoc(doc(secDb, 'events', 'ev-with-rsvps'), { location: 'নতুন মাঠ' }));
 
-      // Event deletion succeeds only after participantsCount == 0
-      await assertSucceeds(deleteDoc(doc(secDb, 'events', 'ev-with-rsvps')));
+      // Deleting the event WITHOUT deleting admin_controls/rsvp_cancellation must fail (no orphan control doc)
+      await assertFails(deleteDoc(doc(secDb, 'events', 'ev-with-rsvps')));
+
+      // Atomic deletion of both control doc and event succeeds cleanly
+      const deleteBatch = writeBatch(secDb);
+      deleteBatch.delete(doc(secDb, 'events', 'ev-with-rsvps', 'admin_controls', 'rsvp_cancellation'));
+      deleteBatch.delete(doc(secDb, 'events', 'ev-with-rsvps'));
+      await assertSucceeds(deleteBatch.commit());
     });
   });
 

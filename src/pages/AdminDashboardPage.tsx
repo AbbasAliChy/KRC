@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { UserProfile, Notice, ClubEvent, FinancialSummary, UserRole } from '../types';
 import { dataService } from '../services/dataService';
 import { MemberAvatar } from '../components/common/MemberAvatar';
+import { EventAdminPanel } from '../components/events/EventAdminPanel';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -32,6 +33,8 @@ interface AdminDashboardPageProps {
   onApproveMember: (id: string) => void;
   onRejectMember: (id: string) => void;
   onAssignRole?: (id: string, role: UserRole) => void;
+  onCancelEventRsvp?: (eventId: string, targetUserId: string) => Promise<void>;
+  onDeleteEvent?: (eventId: string, options?: { cancelAllRsvps?: boolean }) => Promise<{ cancelledRsvps?: number } | void>;
   onNavigate: (screen: string, param?: string) => void;
   onOpenCreateNotice: () => void;
   onOpenCreateEvent: () => void;
@@ -41,11 +44,13 @@ interface AdminDashboardPageProps {
 export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   members,
   notices,
-  events: _events,
+  events,
   financeSummary: _financeSummary,
   onApproveMember,
   onRejectMember,
   onAssignRole,
+  onCancelEventRsvp,
+  onDeleteEvent,
   onNavigate,
   onOpenCreateNotice,
   onOpenCreateEvent,
@@ -382,6 +387,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </div>
         )}
       </div>
+
+      {/* Event & RSVP Management (Secretary, Admin, Super Admin) */}
+      <EventAdminPanel
+        events={events}
+        members={members}
+        onCancelRsvp={onCancelEventRsvp}
+        onDeleteEvent={onDeleteEvent}
+      />
 
       {/* Super Admin Exclusive Role & Admin Management */}
       {isSuperAdmin ? (

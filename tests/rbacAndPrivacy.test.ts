@@ -4,6 +4,7 @@ import type { UserProfile, BloodDonor, Meeting, Album } from '../src/types';
 const mockState = vi.hoisted(() => ({
   currentUser: null as null | { uid: string; email: string; emailVerified: boolean },
   docs: new Map<string, Record<string, unknown>>(),
+  versions: new Map<string, number>(),
   queries: [] as Array<{ path: string; filters: Array<{ field: string; op: string; value: unknown }> }>,
 }));
 
@@ -29,7 +30,7 @@ vi.mock('../src/lib/firebase', () => ({
 }));
 
 vi.mock('firebase/firestore', () => ({
-  collection: (_db: unknown, name: string) => ({ path: name, filters: [] }),
+  collection: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/'), filters: [] }),
   doc: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
   query: (
     col: { path: string },
@@ -78,30 +79,44 @@ vi.mock('firebase/firestore', () => ({
     commit: async () => undefined,
   })),
   runTransaction: vi.fn(async (_db: unknown, updateFn: (tx: unknown) => Promise<unknown>) => {
-    // Serialize read-modify-write against live mockState to emulate Firestore transaction conflict retries
-    const pending = new Map<string, Record<string, unknown> | null>();
-    const tx = {
-      get: async (ref: { path: string }) => {
-        const data = mockState.docs.get(ref.path);
-        return { exists: () => Boolean(data), data: () => (data ? { ...data } : undefined) };
-      },
-      set: (ref: { path: string }, data: Record<string, unknown>) => {
-        pending.set(ref.path, data);
-      },
-      update: (ref: { path: string }, partial: Record<string, unknown>) => {
-        const prev = mockState.docs.get(ref.path) || {};
-        pending.set(ref.path, { ...prev, ...partial });
-      },
-      delete: (ref: { path: string }) => {
-        pending.set(ref.path, null);
-      },
-    };
-    const result = await updateFn(tx);
-    for (const [k, v] of pending.entries()) {
-      if (v === null) mockState.docs.delete(k);
-      else mockState.docs.set(k, v);
+    // True optimistic concurrency control (OCC) retry loop emulating real Firestore transactions
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const readVersions = new Map<string, number>();
+      const pending = new Map<string, Record<string, unknown> | null>();
+      const tx = {
+        get: async (ref: { path: string }) => {
+          readVersions.set(ref.path, mockState.versions.get(ref.path) || 0);
+          const data = mockState.docs.get(ref.path);
+          return { exists: () => Boolean(data), data: () => (data ? { ...data } : undefined) };
+        },
+        set: (ref: { path: string }, data: Record<string, unknown>) => {
+          pending.set(ref.path, data);
+        },
+        update: (ref: { path: string }, partial: Record<string, unknown>) => {
+          const prev = mockState.docs.get(ref.path) || {};
+          pending.set(ref.path, { ...prev, ...partial });
+        },
+        delete: (ref: { path: string }) => {
+          pending.set(ref.path, null);
+        },
+      };
+      const result = await updateFn(tx);
+      let conflict = false;
+      for (const [k, v] of readVersions.entries()) {
+        if ((mockState.versions.get(k) || 0) !== v) {
+          conflict = true;
+          break;
+        }
+      }
+      if (conflict) continue;
+      for (const [k, v] of pending.entries()) {
+        if (v === null) mockState.docs.delete(k);
+        else mockState.docs.set(k, v);
+        mockState.versions.set(k, (mockState.versions.get(k) || 0) + 1);
+      }
+      return result;
     }
-    return result;
+    throw new Error('Transaction aborted due to too much contention.');
   }),
 }));
 
@@ -139,6 +154,7 @@ describe('RBAC Admin Separation, Donor Consent Privacy, Meetings/Albums Privacy 
   beforeEach(() => {
     localStorage.clear();
     mockState.docs.clear();
+    mockState.versions.clear();
     mockState.queries = [];
     mockState.currentUser = {
       uid: 'uid-super',
@@ -389,7 +405,7 @@ describe('RBAC Admin Separation, Donor Consent Privacy, Meetings/Albums Privacy 
     expect(mockState.docs.get('events/ev-1')?.participantsCount).toBe(1);
   });
 
-  it('atomically cancels another member RSVP as staff and blocks deleting events with active RSVPs', async () => {
+  it('cancels RSVPs via private control doc (no public UID leak), cleans orphan RSVPs, and serializes concurrent cancellations', async () => {
     const event = {
       id: 'ev-staff',
       title: 'সমাবেশ',
@@ -407,7 +423,7 @@ describe('RBAC Admin Separation, Donor Consent Privacy, Meetings/Albums Privacy 
       coverImage: '',
       status: 'upcoming',
       maxParticipants: 10,
-      participantsCount: 1,
+      participantsCount: 2,
     };
     mockState.docs.set('events/ev-staff', { ...event });
     mockState.docs.set('events/ev-staff/rsvps/uid-m1', {
@@ -416,32 +432,115 @@ describe('RBAC Admin Separation, Donor Consent Privacy, Meetings/Albums Privacy 
       memberName: 'Member 1',
       createdAt: '2026-01-01T00:00:00.000Z',
     });
+    mockState.docs.set('events/ev-staff/rsvps/uid-m2', {
+      uid: 'uid-m2',
+      eventId: 'ev-staff',
+      memberName: 'Member 2',
+      createdAt: '2026-01-02T00:00:00.000Z',
+    });
     localStorage.setItem(STORAGE_KEYS.EVENTS, JSON.stringify([event]));
 
-    // Regular member cannot use administrative RSVP cancellation or delete event
+    // Regular member cannot list RSVPs, use admin cancel, or delete event
     mockState.currentUser = { uid: 'uid-m2', email: 'm2@example.com', emailVerified: true };
+    await expect(dataService.fetchEventRsvps('ev-staff', 'member')).rejects.toThrow('অননুমোদিত');
     await expect(dataService.cancelEventRSVPByAdmin('ev-staff', 'uid-m1', 'member')).rejects.toThrow('অননুমোদিত');
     await expect(dataService.deleteEventSafely('ev-staff', 'member')).rejects.toThrow('অননুমোদিত');
 
-    // Secretary cannot delete event while participantsCount > 0
+    // Secretary CAN list RSVPs and cannot delete directly while RSVPs exist
     mockState.currentUser = { uid: 'uid-sec', email: 'sec@example.com', emailVerified: true };
-    await expect(dataService.deleteEventSafely('ev-staff', 'secretary')).rejects.toThrow('সক্রিয় RSVP');
+    const listed = await dataService.fetchEventRsvps('ev-staff', 'secretary');
+    expect(listed.map(r => r.uid)).toEqual(['uid-m2', 'uid-m1']);
+    await expect(dataService.deleteEventSafely('ev-staff', 'secretary')).rejects.toThrow('সক্রিয়/অরফান RSVP');
 
-    // Missing RSVP fails cleanly without touching counter
+    // Missing RSVP fails cleanly without touching counter or control doc
     await expect(dataService.cancelEventRSVPByAdmin('ev-staff', 'uid-missing', 'secretary')).rejects.toThrow('পাওয়া যায়নি');
-    expect(mockState.docs.get('events/ev-staff')?.participantsCount).toBe(1);
+    expect(mockState.docs.get('events/ev-staff')?.participantsCount).toBe(2);
+    expect(mockState.docs.get('events/ev-staff/admin_controls/rsvp_cancellation')).toBeUndefined();
 
-    // Valid atomic admin cancellation removes RSVP, decrements counter, and binds lastCancelledRsvpUid
+    // Valid atomic admin cancellation writes private control doc (seq=1) and NEVER exposes UID on public event
     const cancelled = await dataService.cancelEventRSVPByAdmin('ev-staff', 'uid-m1', 'secretary');
-    expect(cancelled.participantsCount).toBe(0);
-    expect(cancelled.lastCancelledRsvpUid).toBe('uid-m1');
+    expect(cancelled.participantsCount).toBe(1);
+    expect('lastCancelledRsvpUid' in cancelled).toBe(false);
+    expect('lastCancelledRsvpUid' in (mockState.docs.get('events/ev-staff') || {})).toBe(false);
+    expect(JSON.stringify(mockState.docs.get('events/ev-staff'))).not.toContain('uid-m1');
     expect(mockState.docs.get('events/ev-staff/rsvps/uid-m1')).toBeUndefined();
-    expect(mockState.docs.get('events/ev-staff')?.lastCancelledRsvpUid).toBe('uid-m1');
+    expect(mockState.docs.get('events/ev-staff/admin_controls/rsvp_cancellation')).toMatchObject({
+      eventId: 'ev-staff',
+      targetUid: 'uid-m1',
+      operationSeq: 1,
+    });
 
-    // Now safe event deletion succeeds cleanly
-    await dataService.deleteEventSafely('ev-staff', 'admin');
+    // Simulate an ORPHAN RSVP doc left while counter is 0 -> deleteEventSafely must detect and refuse direct delete
+    mockState.docs.set('events/ev-orphan', { ...event, id: 'ev-orphan', participantsCount: 0 });
+    mockState.docs.set('events/ev-orphan/rsvps/uid-ghost', {
+      uid: 'uid-ghost',
+      eventId: 'ev-orphan',
+      memberName: 'Ghost',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+    await expect(dataService.deleteEventSafely('ev-orphan', 'admin')).rejects.toThrow('সক্রিয়/অরফান RSVP');
+
+    // Safe cleanup deletion removes orphan RSVP, control doc, and event cleanly
+    const orphanRes = await dataService.deleteEventSafely('ev-orphan', 'admin', { cancelAllRsvps: true });
+    expect(orphanRes.cancelledRsvps).toBe(1);
+    expect(mockState.docs.get('events/ev-orphan/rsvps/uid-ghost')).toBeUndefined();
+    expect(mockState.docs.get('events/ev-orphan/admin_controls/rsvp_cancellation')).toBeUndefined();
+    expect(mockState.docs.get('events/ev-orphan')).toBeUndefined();
+
+    // Cleanup delete on ev-staff cancels remaining RSVP (seq=2), deletes control doc, and deletes event
+    const staffRes = await dataService.deleteEventSafely('ev-staff', 'admin', { cancelAllRsvps: true });
+    expect(staffRes.cancelledRsvps).toBe(1);
+    expect(mockState.docs.get('events/ev-staff/rsvps/uid-m2')).toBeUndefined();
+    expect(mockState.docs.get('events/ev-staff/admin_controls/rsvp_cancellation')).toBeUndefined();
     expect(mockState.docs.get('events/ev-staff')).toBeUndefined();
     expect(dataService.getEvents().find(e => e.id === 'ev-staff')).toBeUndefined();
+  });
+
+  it('keeps counter and private operationSeq consistent under concurrent admin cancellations', async () => {
+    const event = {
+      id: 'ev-concurrent',
+      title: 'টুর্নামেন্ট',
+      titleEn: 'Tournament',
+      description: 'desc',
+      descriptionEn: 'desc',
+      date: '2026-08-01',
+      dateEn: '2026-08-01',
+      time: '09:00',
+      timeEn: '09:00',
+      location: 'মাঠ',
+      locationEn: 'Field',
+      organizer: 'KRC',
+      organizerEn: 'KRC',
+      coverImage: '',
+      status: 'upcoming',
+      maxParticipants: 10,
+      participantsCount: 2,
+    };
+    mockState.docs.set('events/ev-concurrent', { ...event });
+    mockState.docs.set('events/ev-concurrent/rsvps/uid-a', {
+      uid: 'uid-a',
+      eventId: 'ev-concurrent',
+      memberName: 'A',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+    mockState.docs.set('events/ev-concurrent/rsvps/uid-b', {
+      uid: 'uid-b',
+      eventId: 'ev-concurrent',
+      memberName: 'B',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+    mockState.currentUser = { uid: 'uid-sec', email: 'sec@example.com', emailVerified: true };
+
+    await Promise.all([
+      dataService.cancelEventRSVPByAdmin('ev-concurrent', 'uid-a', 'secretary'),
+      dataService.cancelEventRSVPByAdmin('ev-concurrent', 'uid-b', 'admin'),
+    ]);
+
+    expect(mockState.docs.get('events/ev-concurrent')?.participantsCount).toBe(0);
+    expect(mockState.docs.get('events/ev-concurrent/rsvps/uid-a')).toBeUndefined();
+    expect(mockState.docs.get('events/ev-concurrent/rsvps/uid-b')).toBeUndefined();
+    expect(mockState.docs.get('events/ev-concurrent/admin_controls/rsvp_cancellation')?.operationSeq).toBe(2);
+    expect('lastCancelledRsvpUid' in (mockState.docs.get('events/ev-concurrent') || {})).toBe(false);
   });
 
   it('ships clean Registration Form defaults without wrong address, hardcoded DOB, or stock avatar URL', () => {

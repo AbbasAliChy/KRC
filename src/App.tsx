@@ -312,6 +312,38 @@ function MainAppContent() {
     }
   };
 
+  const handleCancelEventRsvp = async (eventId: string, targetUserId: string) => {
+    try {
+      await dataService.cancelEventRSVPByAdmin(eventId, targetUserId, currentRole);
+      await refreshData();
+      showToast('success', isBn ? 'সদস্যের ইভেন্ট RSVP বাতিল করা হয়েছে।' : 'Member event RSVP cancelled.');
+    } catch (err: unknown) {
+      showToast('error', getFriendlyErrorMessage(err, isBn ? 'RSVP বাতিল ব্যর্থ হয়েছে।' : 'Failed to cancel RSVP.', isBn));
+      throw err;
+    }
+  };
+
+  const handleDeleteEvent = async (eventId: string, options?: { cancelAllRsvps?: boolean }) => {
+    try {
+      const result = await dataService.deleteEventSafely(eventId, currentRole, options);
+      await refreshData();
+      showToast(
+        'success',
+        result.cancelledRsvps > 0
+          ? isBn
+            ? `ইভেন্ট এবং ${result.cancelledRsvps}টি RSVP নিরাপদে মুছে ফেলা হয়েছে।`
+            : `Event and ${result.cancelledRsvps} RSVP(s) deleted safely.`
+          : isBn
+          ? 'ইভেন্ট নিরাপদে মুছে ফেলা হয়েছে।'
+          : 'Event deleted safely.'
+      );
+      return result;
+    } catch (err: unknown) {
+      showToast('error', getFriendlyErrorMessage(err, isBn ? 'ইভেন্ট মোছা ব্যর্থ হয়েছে।' : 'Failed to delete event.', isBn));
+      throw err;
+    }
+  };
+
   const handleAddTransaction = async (txData: Omit<FinancialTransaction, 'id'>) => {
     try {
       await dataService.addTransaction(txData, currentRole);
@@ -524,8 +556,11 @@ function MainAppContent() {
         return selectedEvent ? (
           <EventDetailsPage
             event={selectedEvent}
+            members={members}
             onBack={() => navigateTo('events')}
             onToggleRSVP={handleToggleRSVP}
+            onCancelEventRsvp={handleCancelEventRsvp}
+            onDeleteEvent={handleDeleteEvent}
           />
         ) : (
           <EventsPage
@@ -632,6 +667,8 @@ function MainAppContent() {
             onApproveMember={handleApproveMember}
             onRejectMember={handleRejectMember}
             onAssignRole={handleAssignRole}
+            onCancelEventRsvp={handleCancelEventRsvp}
+            onDeleteEvent={handleDeleteEvent}
             onNavigate={navigateTo}
             onOpenCreateNotice={() => setIsCreateNoticeOpen(true)}
             onOpenCreateEvent={() => setIsCreateEventOpen(true)}

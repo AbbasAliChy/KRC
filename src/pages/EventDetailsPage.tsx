@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
-import { ClubEvent } from '../types';
+import { ClubEvent, UserProfile } from '../types';
 import { Badge } from '../components/common/Badge';
+import { EventAdminPanel } from '../components/events/EventAdminPanel';
 import {
   ArrowLeft,
   Calendar,
@@ -16,14 +17,20 @@ import {
 
 interface EventDetailsPageProps {
   event: ClubEvent;
+  members?: UserProfile[];
   onBack: () => void;
   onToggleRSVP: (eventId: string) => Promise<void> | void;
+  onCancelEventRsvp?: (eventId: string, targetUserId: string) => Promise<void>;
+  onDeleteEvent?: (eventId: string, options?: { cancelAllRsvps?: boolean }) => Promise<{ cancelledRsvps?: number } | void>;
 }
 
 export const EventDetailsPage: React.FC<EventDetailsPageProps> = ({
   event,
+  members = [],
   onBack,
   onToggleRSVP,
+  onCancelEventRsvp,
+  onDeleteEvent,
 }) => {
   const { language } = useLanguage();
   const isBn = language === 'bn';
@@ -191,6 +198,16 @@ export const EventDetailsPage: React.FC<EventDetailsPageProps> = ({
           </div>
         </div>
       )}
+
+      {/* Staff Event & RSVP Management Panel (hidden automatically for non-staff) */}
+      <EventAdminPanel
+        events={[event]}
+        members={members}
+        singleEventMode
+        onCancelRsvp={onCancelEventRsvp}
+        onDeleteEvent={onDeleteEvent}
+        onEventDeleted={() => onBack()}
+      />
 
       {/* Sticky Bottom RSVP Action Bar */}
       <div className="fixed bottom-16 left-0 right-0 p-3 bg-white/95 backdrop-blur-md border-t border-slate-200 max-w-5xl mx-auto z-30 flex items-center gap-3">

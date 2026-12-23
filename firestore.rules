@@ -247,8 +247,7 @@ service cloud.firestore {
           'id', 'title', 'titleEn', 'description', 'descriptionEn',
           'date', 'dateEn', 'time', 'timeEn', 'location', 'locationEn',
           'organizer', 'organizerEn', 'coverImage', 'status',
-          'maxParticipants', 'participantsCount', 'agenda', 'isUserRegistered',
-          'lastCancelledRsvpUid'
+          'maxParticipants', 'participantsCount', 'agenda', 'isUserRegistered'
         ]) &&
         data.id == eventDocId &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
@@ -268,8 +267,7 @@ service cloud.firestore {
         isOptionalNumber(data, 'maxParticipants', 1, 100000) &&
         data.participantsCount is number && data.participantsCount >= 0 && data.participantsCount <= 100000 &&
         (!('agenda' in data) || (data.agenda is list && data.agenda.size() <= 30)) &&
-        isOptionalBool(data, 'isUserRegistered') &&
-        (!('lastCancelledRsvpUid' in data) || isValidId(data.lastCancelledRsvpUid));
+        isOptionalBool(data, 'isUserRegistered');
     }
 
     function isValidEventRsvp(data, eventDocId, userId) {
@@ -279,6 +277,55 @@ service cloud.firestore {
         data.eventId == eventDocId &&
         data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 100 &&
         data.createdAt is string && data.createdAt.size() <= 50;
+    }
+
+    function isValidRsvpCancellationControl(data, eventDocId, controlId) {
+      return controlId == 'rsvp_cancellation' &&
+        data.keys().hasAll(['eventId', 'targetUid', 'operationSeq', 'updatedAt']) &&
+        data.keys().hasOnly(['eventId', 'targetUid', 'operationSeq', 'updatedAt']) &&
+        data.eventId == eventDocId &&
+        isValidId(data.targetUid) &&
+        data.operationSeq is int && data.operationSeq >= 1 &&
+        data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isRsvpCancelSeqIncremented(eventDocId) {
+      return existsAfter(/databases/$(database)/documents/events/$(eventDocId)/admin_controls/rsvp_cancellation) &&
+        getAfter(/databases/$(database)/documents/events/$(eventDocId)/admin_controls/rsvp_cancellation).data.operationSeq is int &&
+        (
+          (
+            !exists(/databases/$(database)/documents/events/$(eventDocId)/admin_controls/rsvp_cancellation) &&
+            getAfter(/databases/$(database)/documents/events/$(eventDocId)/admin_controls/rsvp_cancellation).data.operationSeq == 1
+          ) ||
+          (
+            exists(/databases/$(database)/documents/events/$(eventDocId)/admin_controls/rsvp_cancellation) &&
+            getAfter(/databases/$(database)/documents/events/$(eventDocId)/admin_controls/rsvp_cancellation).data.operationSeq ==
+              get(/databases/$(database)/documents/events/$(eventDocId)/admin_controls/rsvp_cancellation).data.operationSeq + 1
+          )
+        );
+    }
+
+    function isRsvpCancelControlUnchanged(eventDocId) {
+      return (
+        !exists(/databases/$(database)/documents/events/$(eventDocId)/admin_controls/rsvp_cancellation) &&
+        !existsAfter(/databases/$(database)/documents/events/$(eventDocId)/admin_controls/rsvp_cancellation)
+      ) || (
+        exists(/databases/$(database)/documents/events/$(eventDocId)/admin_controls/rsvp_cancellation) &&
+        existsAfter(/databases/$(database)/documents/events/$(eventDocId)/admin_controls/rsvp_cancellation) &&
+        getAfter(/databases/$(database)/documents/events/$(eventDocId)/admin_controls/rsvp_cancellation).data.operationSeq ==
+          get(/databases/$(database)/documents/events/$(eventDocId)/admin_controls/rsvp_cancellation).data.operationSeq
+      );
+    }
+
+    function isEventCountDecrementedByOne(eventDocId) {
+      return (
+        get(/databases/$(database)/documents/events/$(eventDocId)).data.participantsCount > 0 &&
+        getAfter(/databases/$(database)/documents/events/$(eventDocId)).data.participantsCount ==
+          get(/databases/$(database)/documents/events/$(eventDocId)).data.participantsCount - 1
+      ) || (
+        get(/databases/$(database)/documents/events/$(eventDocId)).data.participantsCount == 0 &&
+        getAfter(/databases/$(database)/documents/events/$(eventDocId)).data.participantsCount == 0
+      );
     }
 
     function isValidTransaction(data, txDocId) {
@@ -616,13 +663,13 @@ service cloud.firestore {
       allow get: if isValidId(eventId);
       allow list: if true;
       allow create: if isSecretary() && isValidId(eventId) && isValidEvent(incoming(), eventId);
-      // Metadata updates by secretary/admin must leave participantsCount and lastCancelledRsvpUid untouched.
+      // Metadata updates by secretary/admin must leave participantsCount untouched.
       // Any counter change must be paired 1-to-1 atomically with creating or deleting the matching RSVP doc.
+      // Administrative cancellations bind targetUid inside private admin_controls/rsvp_cancellation (never on public event docs).
       allow update: if isValidId(eventId) && isValidEvent(incoming(), eventId) && (
         (
           isSecretary() &&
-          !('participantsCount' in incoming().diff(existing()).affectedKeys()) &&
-          !('lastCancelledRsvpUid' in incoming().diff(existing()).affectedKeys())
+          !('participantsCount' in incoming().diff(existing()).affectedKeys())
         ) ||
         (
           isActiveMember() &&
@@ -652,12 +699,11 @@ service cloud.firestore {
         ) ||
         (
           isSecretary() &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['participantsCount', 'lastCancelledRsvpUid']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['participantsCount']) &&
           incoming().participantsCount is int &&
-          'lastCancelledRsvpUid' in incoming() &&
-          isValidId(incoming().lastCancelledRsvpUid) &&
-          exists(/databases/$(database)/documents/events/$(eventId)/rsvps/$(incoming().lastCancelledRsvpUid)) &&
-          !existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(incoming().lastCancelledRsvpUid)) &&
+          isRsvpCancelSeqIncremented(eventId) &&
+          exists(/databases/$(database)/documents/events/$(eventId)/rsvps/$(getAfter(/databases/$(database)/documents/events/$(eventId)/admin_controls/rsvp_cancellation).data.targetUid)) &&
+          !existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(getAfter(/databases/$(database)/documents/events/$(eventId)/admin_controls/rsvp_cancellation).data.targetUid)) &&
           (
             (
               existing().participantsCount > 0 &&
@@ -670,14 +716,44 @@ service cloud.firestore {
           )
         )
       );
-      // Prevent deleting an event while active RSVPs remain counted; cancel RSVPs down to 0 first.
-      allow delete: if isSecretary() && isValidId(eventId) && existing().participantsCount == 0;
+      // Prevent deleting an event while active RSVPs remain counted OR leaving an orphaned private control doc.
+      allow delete: if isSecretary() && isValidId(eventId) &&
+        existing().participantsCount == 0 &&
+        !existsAfter(/databases/$(database)/documents/events/$(eventId)/admin_controls/rsvp_cancellation);
+
+      match /admin_controls/{controlId} {
+        // Strictly private to secretary, admin, and super_admin (never publicly or member readable).
+        allow get: if isSecretary() && isValidId(eventId) && controlId == 'rsvp_cancellation';
+        allow list: if false;
+        allow create: if isSecretary() && isValidId(eventId) &&
+          isValidRsvpCancellationControl(incoming(), eventId, controlId) &&
+          incoming().operationSeq == 1 &&
+          exists(/databases/$(database)/documents/events/$(eventId)) &&
+          existsAfter(/databases/$(database)/documents/events/$(eventId)) &&
+          exists(/databases/$(database)/documents/events/$(eventId)/rsvps/$(incoming().targetUid)) &&
+          !existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(incoming().targetUid)) &&
+          isEventCountDecrementedByOne(eventId);
+        allow update: if isSecretary() && isValidId(eventId) &&
+          isValidRsvpCancellationControl(incoming(), eventId, controlId) &&
+          incoming().operationSeq == existing().operationSeq + 1 &&
+          exists(/databases/$(database)/documents/events/$(eventId)) &&
+          existsAfter(/databases/$(database)/documents/events/$(eventId)) &&
+          exists(/databases/$(database)/documents/events/$(eventId)/rsvps/$(incoming().targetUid)) &&
+          !existsAfter(/databases/$(database)/documents/events/$(eventId)/rsvps/$(incoming().targetUid)) &&
+          isEventCountDecrementedByOne(eventId);
+        // Control doc can only be deleted atomically alongside deleting an event with participantsCount == 0.
+        allow delete: if isSecretary() && isValidId(eventId) && controlId == 'rsvp_cancellation' &&
+          exists(/databases/$(database)/documents/events/$(eventId)) &&
+          !existsAfter(/databases/$(database)/documents/events/$(eventId)) &&
+          get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount == 0;
+      }
 
       match /rsvps/{userId} {
         allow get: if isSignedIn() && isValidId(eventId) && isValidId(userId) && (
           request.auth.uid == userId || isSecretary()
         );
-        allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+        // Staff (secretary/admin/super_admin) may list event RSVPs for attendee management and orphan cleanup.
+        allow list: if isSignedIn() && (isSecretary() || resource.data.uid == request.auth.uid);
         // Creating an RSVP requires an active upcoming/ongoing event under capacity and count + 1 atomically.
         allow create: if isActiveMember() && isValidId(eventId) && isValidId(userId) &&
           request.auth.uid == userId &&
@@ -690,38 +766,29 @@ service cloud.firestore {
             get(/databases/$(database)/documents/events/$(eventId)).data.get('maxParticipants', 100000);
         // Deleting ANY RSVP (by owner, secretary, admin, or super_admin) must atomically decrement
         // participantsCount by 1 (or keep 0 if already 0). Admin/secretary cancellations of another user's
-        // RSVP must also bind lastCancelledRsvpUid == userId for 1-to-1 integrity.
+        // RSVP must atomically increment private admin_controls/rsvp_cancellation.operationSeq and bind targetUid == userId.
         allow delete: if isSignedIn() && isValidId(eventId) && isValidId(userId) &&
           exists(/databases/$(database)/documents/events/$(eventId)) && (
             (
               existsAfter(/databases/$(database)/documents/events/$(eventId)) &&
-              (
-                (
-                  get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount > 0 &&
-                  getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantsCount ==
-                    get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount - 1
-                ) ||
-                (
-                  get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount == 0 &&
-                  getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantsCount == 0
-                )
-              ) &&
+              isEventCountDecrementedByOne(eventId) &&
               (
                 (
                   request.auth.uid == userId &&
-                  !('lastCancelledRsvpUid' in getAfter(/databases/$(database)/documents/events/$(eventId)).data.diff(get(/databases/$(database)/documents/events/$(eventId)).data).affectedKeys())
+                  isRsvpCancelControlUnchanged(eventId)
                 ) ||
                 (
                   isSecretary() &&
-                  'lastCancelledRsvpUid' in getAfter(/databases/$(database)/documents/events/$(eventId)).data &&
-                  getAfter(/databases/$(database)/documents/events/$(eventId)).data.lastCancelledRsvpUid == userId
+                  isRsvpCancelSeqIncremented(eventId) &&
+                  getAfter(/databases/$(database)/documents/events/$(eventId)/admin_controls/rsvp_cancellation).data.targetUid == userId
                 )
               )
             ) ||
             (
               isSecretary() &&
               !existsAfter(/databases/$(database)/documents/events/$(eventId)) &&
-              get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount == 0
+              get(/databases/$(database)/documents/events/$(eventId)).data.participantsCount == 0 &&
+              !existsAfter(/databases/$(database)/documents/events/$(eventId)/admin_controls/rsvp_cancellation)
             )
           );
       }

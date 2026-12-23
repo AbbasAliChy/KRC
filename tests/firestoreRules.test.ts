@@ -124,11 +124,24 @@ describe('Firestore Security Rules Structural & Least-Privilege Audit', () => {
     expect(eventsBlock).toContain("existing().status in ['upcoming', 'ongoing']");
     expect(eventsBlock).toContain("existing().get('maxParticipants', 100000)");
     expect(eventsBlock).toContain("get(/databases/$(database)/documents/events/$(eventId)).data.status in ['upcoming', 'ongoing']");
-    expect(eventsBlock).toContain('allow delete: if isSecretary() && isValidId(eventId) && existing().participantsCount == 0;');
-    expect(eventsBlock).toContain('lastCancelledRsvpUid');
+    // Public event documents must NEVER expose cancelled member UIDs
+    expect(rulesContent).not.toContain('lastCancelledRsvpUid');
+    expect(JSON.stringify(blueprint)).not.toContain('lastCancelledRsvpUid');
+    expect(eventsBlock).toContain('!existsAfter(/databases/$(database)/documents/events/$(eventId)/admin_controls/rsvp_cancellation)');
+
+    const adminControlsBlock = extractMatchBlock('/admin_controls/{controlId}');
+    expect(adminControlsBlock).toContain("allow get: if isSecretary() && isValidId(eventId) && controlId == 'rsvp_cancellation';");
+    expect(adminControlsBlock).toContain('allow list: if false;');
+    expect(adminControlsBlock).toContain('incoming().operationSeq == 1');
+    expect(adminControlsBlock).toContain('incoming().operationSeq == existing().operationSeq + 1');
+
     const rsvpBlock = extractMatchBlock('/rsvps/{userId}');
+    expect(rsvpBlock).toContain('allow list: if isSignedIn() && (isSecretary() || resource.data.uid == request.auth.uid);');
     expect(rsvpBlock).not.toMatch(/allow\s+delete:\s*if[^;]*\|\|\s*isSecretary\(\)\s*;/);
-    expect(rsvpBlock).toContain('getAfter(/databases/$(database)/documents/events/$(eventId)).data.lastCancelledRsvpUid == userId');
-    expect(rsvpBlock).toContain("!existsAfter(/databases/$(database)/documents/events/$(eventId))");
+    expect(rsvpBlock).toContain('isRsvpCancelControlUnchanged(eventId)');
+    expect(rsvpBlock).toContain('isRsvpCancelSeqIncremented(eventId)');
+    expect(rsvpBlock).toContain('getAfter(/databases/$(database)/documents/events/$(eventId)/admin_controls/rsvp_cancellation).data.targetUid == userId');
+    expect(rsvpBlock).toContain('!existsAfter(/databases/$(database)/documents/events/$(eventId))');
+    expect(rsvpBlock).toContain('!existsAfter(/databases/$(database)/documents/events/$(eventId)/admin_controls/rsvp_cancellation)');
   });
 });

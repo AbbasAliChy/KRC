@@ -14,6 +14,7 @@ import {
   MemberStatus,
   UserRole,
   BloodDonor,
+  EventRsvp,
 } from '../types';
 import {
   initialMembers,
@@ -1111,6 +1112,39 @@ class DataService {
     return updatedEventData;
   }
 
+  async fetchEventRsvps(eventId: string, actorRole?: UserRole): Promise<EventRsvp[]> {
+    if (!actorRole || !STAFF_ROLES.includes(actorRole)) {
+      throw new Error('অননুমোদিত: কেবলমাত্র সম্পাদক ও অ্যাডমিন ইভেন্ট RSVP তালিকা দেখতে পারেন।');
+    }
+    if (!auth.currentUser) {
+      throw new Error('প্রথমে লগইন করুন।');
+    }
+    if (!eventId) {
+      throw new Error('অবৈধ ইভেন্ট আইডি।');
+    }
+
+    const path = `events/${eventId}/rsvps`;
+    try {
+      const snapshot = await getDocs(collection(db, 'events', eventId, 'rsvps'));
+      const rsvps: EventRsvp[] = [];
+      snapshot.forEach(docSnap => {
+        const data = docSnap.data() as EventRsvp;
+        if (data?.uid) {
+          rsvps.push({
+            uid: data.uid,
+            eventId: data.eventId || eventId,
+            memberName: data.memberName || 'সদস্য',
+            createdAt: data.createdAt || '',
+          });
+        }
+      });
+      rsvps.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      return rsvps;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  }
+
   async cancelEventRSVPByAdmin(
     eventId: string,
     targetUserId: string,
@@ -1128,6 +1162,7 @@ class DataService {
 
     const rsvpRef = doc(db, 'events', eventId, 'rsvps', targetUserId);
     const eventRef = doc(db, 'events', eventId);
+    const controlRef = doc(db, 'events', eventId, 'admin_controls', 'rsvp_cancellation');
 
     let updatedEventData: ClubEvent;
     try {
@@ -1140,22 +1175,32 @@ class DataService {
         if (!rsvpSnap.exists()) {
           throw new Error('সংশ্লিষ্ট সদস্যের RSVP নিবন্ধন পাওয়া যায়নি।');
         }
+        const controlSnap = await tx.get(controlRef);
+        const prevSeq = controlSnap.exists()
+          ? Math.max(0, Math.floor(Number(controlSnap.data()?.operationSeq) || 0))
+          : 0;
 
         const liveEvent = eventSnap.data() as ClubEvent;
         const liveCount = Math.max(0, Math.floor(Number(liveEvent.participantsCount) || 0));
         const nextCount = liveCount > 0 ? liveCount - 1 : 0;
 
+        // Bind targetUid and monotonic sequence strictly inside the private staff-only control doc.
+        // Public events/{eventId} only updates participantsCount (never exposing member UIDs).
+        tx.set(controlRef, {
+          eventId,
+          targetUid: targetUserId,
+          operationSeq: prevSeq + 1,
+          updatedAt: new Date().toISOString().slice(0, 50),
+        });
         tx.delete(rsvpRef);
         tx.update(eventRef, {
           participantsCount: nextCount,
-          lastCancelledRsvpUid: targetUserId,
         });
 
         return {
           ...liveEvent,
           id: liveEvent.id || eventId,
           participantsCount: nextCount,
-          lastCancelledRsvpUid: targetUserId,
         };
       });
     } catch (err) {
@@ -1185,8 +1230,9 @@ class DataService {
 
   async deleteEventSafely(
     eventId: string,
-    actorRole?: UserRole
-  ): Promise<void> {
+    actorRole?: UserRole,
+    options?: { cancelAllRsvps?: boolean }
+  ): Promise<{ cancelledRsvps: number }> {
     if (!actorRole || !STAFF_ROLES.includes(actorRole)) {
       throw new Error('অননুমোদিত: কেবলমাত্র সম্পাদক ও অ্যাডমিন ইভেন্ট মুছতে পারেন।');
     }
@@ -1198,7 +1244,45 @@ class DataService {
     }
 
     const eventRef = doc(db, 'events', eventId);
+    const controlRef = doc(db, 'events', eventId, 'admin_controls', 'rsvp_cancellation');
+    let cancelledRsvps = 0;
+
     try {
+      const initialRsvps = await this.fetchEventRsvps(eventId, actorRole);
+
+      if (initialRsvps.length > 0) {
+        if (!options?.cancelAllRsvps) {
+          throw new Error(
+            `ইভেন্টে ${initialRsvps.length}টি সক্রিয়/অরফান RSVP রেকর্ড রয়েছে। অরফান ডেটা এড়াতে আগে সকল RSVP বাতিল করুন।`
+          );
+        }
+
+        // Cancel each remaining RSVP using its own strict monotonic atomic transaction.
+        for (const rsvp of initialRsvps) {
+          try {
+            await this.cancelEventRSVPByAdmin(eventId, rsvp.uid, actorRole);
+            cancelledRsvps += 1;
+          } catch (cancelErr) {
+            // If the member concurrently cancelled their own RSVP just before our tx, continue cleanly.
+            if (
+              cancelErr instanceof Error &&
+              cancelErr.message.includes('RSVP নিবন্ধন পাওয়া যায়নি')
+            ) {
+              continue;
+            }
+            throw cancelErr;
+          }
+        }
+      }
+
+      // Re-verify subcollection is completely empty before deleting parent event doc
+      const remainingRsvps = await this.fetchEventRsvps(eventId, actorRole);
+      if (remainingRsvps.length > 0) {
+        throw new Error(
+          `ইভেন্টে এখনো ${remainingRsvps.length}টি RSVP অবশিষ্ট রয়েছে (সম্ভবত নতুন নিবন্ধন যুক্ত হয়েছে)। অনুগ্রহ করে পুনরায় চেষ্টা করুন।`
+        );
+      }
+
       await runTransaction(db, async (tx) => {
         const eventSnap = await tx.get(eventRef);
         if (!eventSnap.exists()) {
@@ -1207,14 +1291,20 @@ class DataService {
         const liveEvent = eventSnap.data() as ClubEvent;
         const liveCount = Math.max(0, Math.floor(Number(liveEvent.participantsCount) || 0));
         if (liveCount > 0) {
-          throw new Error('ইভেন্টে সক্রিয় RSVP রয়েছে। ডেটা অসঙ্গতি এড়াতে আগে সকল RSVP বাতিল করুন।');
+          throw new Error(
+            'ইভেন্টে সক্রিয় RSVP কাউন্টার এখনো শূন্য নয়। ডেটা অসঙ্গতি এড়াতে আগে সকল RSVP বাতিল করুন।'
+          );
+        }
+        const controlSnap = await tx.get(controlRef);
+        if (controlSnap.exists()) {
+          tx.delete(controlRef);
         }
         tx.delete(eventRef);
       });
     } catch (err) {
       if (
         err instanceof Error &&
-        (err.message.includes('ইভেন্ট') || err.message.includes('RSVP'))
+        (err.message.includes('ইভেন্ট') || err.message.includes('RSVP') || err.message.includes('অননুমোদিত'))
       ) {
         throw err;
       }
@@ -1223,6 +1313,7 @@ class DataService {
 
     const events = this.getEvents().filter(e => e.id !== eventId);
     saveToStorage(STORAGE_KEYS.EVENTS, events);
+    return { cancelledRsvps };
   }
 
   async createEvent(
